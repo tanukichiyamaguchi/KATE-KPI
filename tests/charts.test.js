@@ -278,6 +278,68 @@ check('走査の中で「そのまま（full）」「小さくする（reduced�
 }
 
 // ===========================================================================
+h('■ 単系列の棒は帯の中央（項目名の真上）・値の無い項目の「—」と 0 の棒（opts.nullLabel）');
+{
+  const pctF = function (v) { return v.toFixed(0) + '%'; }, H = 250;
+  const DOW = ['月', '火', '水', '木', '金', '土', '日'];
+  function cols(width, opts) {
+    const b = box(width);
+    C.columns(b, Object.assign({ height: H, valueFmt: pctF, yFmt: pctF, yMax: 100 }, opts));
+    const svg = b.children[0];
+    const pick = function (pred) { return find(svg, pred); };
+    return {
+      svg: svg,
+      axis: pick(function (n) { return n.tagName === 'text' && n.getAttribute('y') === String(H - 10); }),   // 横軸の項目名（帯の中央）
+      bars: pick(function (n) { return n.tagName === 'rect' && n.getAttribute('fill') !== 'transparent'; }),
+      hits: pick(function (n) { return n.tagName === 'rect' && n.getAttribute('fill') === 'transparent'; }),   // 透明の触れる範囲
+      vlabels: pick(function (n) { return n.tagName === 'text' && n.classList.contains('kate-vlabel'); }),
+      marks: pick(function (n) { return n.tagName === 'text' && n.classList.contains('kate-nlabel'); })
+    };
+  }
+  // 1) 単系列の棒・数値の中心と項目名の差（220〜1400px・7項目と3項目）。広い画面では棒の太さが上限（26px）で
+  //    止まるが、それでも差は 0（以前は帯の 72% の幅の左端から置いたため、1150px の 7項目で約40px 左にずれた）
+  let worst = 0, where = '', checked = 0, expected = 0;
+  for (let w = 220; w <= 1400; w += 10) {
+    [{ groups: DOW, values: [33, 61, 45, 57, 60, 45, 52] }, { groups: ['5月', '6月', '7月'], values: [70, 20, 30] }].forEach(function (d) {
+      const r = cols(w, { groups: d.groups, series: [{ name: 'x', values: d.values }] });
+      expected += d.groups.length; checked += Math.min(r.bars.length, r.axis.length);
+      if (r.bars.length !== d.groups.length || r.axis.length !== d.groups.length) { worst = Infinity; where = w + 'px: 棒 ' + r.bars.length + '本・項目名 ' + r.axis.length + '個'; return; }
+      r.bars.forEach(function (b, i) {
+        const off = +b.getAttribute('x') + +b.getAttribute('width') / 2 - +r.axis[i].getAttribute('x');
+        const offL = r.vlabels[i] ? +r.vlabels[i].getAttribute('x') - +r.axis[i].getAttribute('x') : 0;   // 数値を出さない幅では棒だけ
+        [off, offL].forEach(function (o) { if (Math.abs(o) > Math.abs(worst)) { worst = o; where = w + 'px ' + d.groups[i] + ' ' + o.toFixed(2) + 'px'; } });
+      });
+    });
+  }
+  check('単系列の棒と数値は、どの幅（220〜1400px）でも項目名の真上（棒 ' + checked + '本・最大のずれ ' + Math.abs(worst).toFixed(2) + 'px）', checked === expected && Math.abs(worst) < 1e-6, where);
+  // 2) 値の無い項目（null）と 0 の項目（nullLabel を渡したグラフ＝曜日別の次回予約率）
+  const V = [33, null, 0, 57, null, 45, 52];
+  [358, 1150].forEach(function (w) {
+    const r = cols(w, { groups: DOW, series: [{ name: '次回予約率', values: V }], nullLabel: '—', nullTips: [null, '再来待ち', null, null, '件数不足（3件）', null, null] });
+    const ax = function (d) { return +r.axis[DOW.indexOf(d)].getAttribute('x'); };
+    eq(w + 'px: 「—」は火・金の2つで、項目名の真上', r.marks.map(function (m) { return [m.textContent, +m.getAttribute('x') - ax(['火', '金'][r.marks.indexOf(m)])]; }), [['—', 0], ['—', 0]]);
+    eq(w + 'px: 数値は 0 の水にも「0%」を付ける（値の無い火・金には付けない）', r.vlabels.map(function (l) { return l.textContent; }), ['33%', '0%', '57%', '45%', '52%']);
+    // 触れる範囲: 火・金の「—」と水の「0%」の3つ。印のまわりだけ（幅は帯まで・最大44px、高さ44px＝下端の34px上〜10px下）。
+    // 以前は「—」の列の高さいっぱい（192px）で、その列に指を置いて縦になぞってもページがスクロールしなかった
+    const plotBottom = H - 32;
+    const boxes = r.hits.map(function (hr) {
+      const x = +hr.getAttribute('x'), wd = +hr.getAttribute('width'), y = +hr.getAttribute('y'), ht = +hr.getAttribute('height');
+      return [Math.round((x + wd / 2) * 1e6) / 1e6, wd <= 44, y, y + ht, typeof hr.__showTip === 'function'];
+    });
+    eq(w + 'px: 触れる範囲は「—」と「0%」のまわりだけ（中心＝項目名・幅44px以下・下端の34px上〜10px下・吹き出しあり）', boxes,
+      ['火', '水', '金'].map(function (d) { return [Math.round(ax(d) * 1e6) / 1e6, true, plotBottom - 34, plotBottom + 10, true]; }));
+    const idx = function (n) { return r.svg.children.indexOf(n); };
+    check(w + 'px: 触れる範囲（3つ）は数値の文字（0%）より上に重ねる（文字の上でも吹き出しが出る）',
+      r.hits.length === 3 && r.vlabels.length > 0 && r.hits.every(function (hr) { return r.vlabels.every(function (l) { return idx(hr) > idx(l); }); }), 'hits=' + r.hits.length);
+  });
+  // 3) nullLabel を渡さないグラフ（稼働率など）は従来どおり: null も 0 も高さ0の棒で、数値・「—」・触れる範囲なし
+  const plain = cols(358, { groups: DOW, series: [{ name: '稼働率', values: V }] });
+  eq('nullLabel なし: 棒7本（null・0 は高さ0）・数値は 0 より大きい4本だけ・「—」も触れる範囲も無い',
+    [plain.bars.length, plain.bars.filter(function (b) { return +b.getAttribute('height') === 0; }).length, plain.vlabels.map(function (l) { return l.textContent; }), plain.marks.length, plain.hits.length],
+    [7, 3, ['33%', '57%', '45%', '52%'], 0, 0]);
+}
+
+// ===========================================================================
 h('■ 目標リング（丸い端まで含めた弧の長さ）');
 function ringArcs(opts) {
   const b = box(0);

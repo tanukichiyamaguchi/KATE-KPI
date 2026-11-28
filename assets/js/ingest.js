@@ -248,6 +248,9 @@
         // give HHMM (1736), matching 予約データ's 開始時間 convention so engine.js
         // can extract the hour the same way (Math.floor(start/100)) for either source.
         start: (function () { var t = toNum(cell(lines[0], '会計時間')); return t ? Math.floor(t / 100) : null; })(),
+        // この start は会計時刻（予約の開始時間ではない）。時間帯ヒートマップの「会計時刻ベース」の表記に使う。
+        // 予約データと結合した行は予約データの行の写しなので、予約データの開始時間のまま（mergeSources）。
+        startSrc: 'checkout',
         end: null, dur: null, usedGift: null, usedPoint: null,
         _time: toNum(cell(lines[0], '会計時間'))   // checkout time-of-day; merge-pairing only, not read by the engine
       };

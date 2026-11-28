@@ -60,7 +60,7 @@ const server = http.createServer(function (req, res) {
 
 const TABS = ['ホーム', 'お店', 'スタッフ', '顧客', 'データ'];
 const WIDTHS = [320, 375, 390, 414, 1280];
-const { recordsCsv, sampleRows } = require('./helpers/sample-sheet.js');
+const { recordsCsv, sampleRows, kaikeiCsv } = require('./helpers/sample-sheet.js');
 // 6人のスタッフ（長い名前・全角スペース入りを含む）。サンプルの momo の担当分を
 // お客様ごとに5人へ振り分け、aoi はそのまま残す。
 function sixStaffCsv() {
@@ -87,13 +87,15 @@ function threeStaffCsv() {
   return recordsCsv(rows);
 }
 // 会計済みの行だけ（これからの予約が無いデータ）。次回予約率に「※」と表の下の注記が付く。
-function completedOnlyCsv() { return recordsCsv(sampleRows().filter(function (r) { return r.status === '会計済み'; })); }
+// 本物の会計明細の CSV にして、会計明細の連携として読む（会計明細だけのときの文言を狭い幅で検査する。
+// 予約データの形式で渡すと、予約データとしての文言になる）。
+function completedOnlyCsv() { return kaikeiCsv(sampleRows().filter(function (r) { return r.status === '会計済み'; })); }
 const SCENARIOS = [
   { name: 'サンプル', widths: WIDTHS, linked: false },
   { name: '6人・管理画面あり', widths: [320, 375, 390, 1280], linked: true },
   { name: '6人・管理画面あり・実機に近い字幅', widths: [320, 375], linked: true, deviceFont: true },
   { name: '3人・実機に近い字幅', widths: [320, 375, 390, 414], linked: true, deviceFont: true, csv: 'three' },
-  { name: '会計済みのみ・実機に近い字幅', widths: [320, 375, 390], linked: true, deviceFont: true, csv: 'completed' }
+  { name: '会計済みのみ・実機に近い字幅', widths: [320, 375, 390], linked: true, deviceFont: true, csv: 'completed', kaikeiSlot: true }
 ];
 
 (async () => {
@@ -107,12 +109,13 @@ const SCENARIOS = [
     // スマホ幅は実機に近い高さ（640px）にする。説明ポップオーバーが画面下に
     // はみ出す不具合は、高さが十分だと再現しないため。
     const page = await browser.newPage({ viewport: { width: width, height: width < 600 ? 640 : 900 } });
-    await page.addInitScript(function (linked) {
+    await page.addInitScript(function (o) {
       try {
         localStorage.setItem('kate-me', 'momo');
-        if (linked) localStorage.setItem('kate-sheet-url', 'https://docs.google.com/spreadsheets/d/AUDIT6/edit#gid=0');
+        // kaikeiSlot: 会計明細の欄に連携（予約データの欄は空）
+        if (o.linked) localStorage.setItem(o.kaikei ? 'kate-sheet-url-kaikei' : 'kate-sheet-url', 'https://docs.google.com/spreadsheets/d/AUDIT6/edit#gid=0');
       } catch (e) {}
-    }, sc.linked);
+    }, { linked: sc.linked, kaikei: !!sc.kaikeiSlot });
     if (sc.deviceFont) {
       // index.html の <head> に字体の指定を差し込む（最初の描画から効かせるため、HTML そのものを書き換える）
       await page.route('**/index.html', async function (route) {

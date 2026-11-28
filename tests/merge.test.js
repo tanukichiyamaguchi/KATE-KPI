@@ -254,5 +254,45 @@ h('■ Fixture 9: フリガナの全角・半角（NFKC）をそろえて名寄�
   check('結合後に店販が付く', m9.records[0].shohanAmount, 3300);
 }
 
+// ============================================================================
+// Fixture 10 — 時間帯ヒートマップの来店時刻の出どころ（engine の trend.hourSource）
+// ============================================================================
+// 会計明細の「会計時間」は会計の時刻、予約データの「開始時間」は来店の開始時刻。画面の「（会計時刻ベース）」は
+// これからの予約の有無ではなく、来店時刻が実際にどちらから来たかで決める:
+//   会計明細だけ → 'checkout'、予約データだけ（これからの予約が無くても）→ 'start'、
+//   結合して予約データと組にならなかった会計明細がある → 'mixed'、時刻のある来店が無い → null
+h('■ Fixture 10: 時間帯ヒートマップの来店時刻の出どころ（会計時刻か開始時間か）');
+{
+  const engine = require(path.join(__dirname, '..', 'assets', 'js', 'engine.js'));
+  // 会計明細: 山田 6/1 12:30・佐藤 6/2 15:30・鈴木 6/3 17:05 の会計
+  const k10 = ingest.fromAOA([
+    ['会計ID', '会計日', '会計時間', '区分', 'メニュー・店販・割引・サービス・オプション', '金額', 'お客様名（フリガナ）', 'お客様名'],
+    ['T1', '2026/06/01', '123000', '施術', 'まつげ', '5000', 'ヤマダハナコ', '山田花子'],
+    ['T2', '2026/06/02', '153000', '施術', 'まつげ', '6000', 'サトウリョウコ', '佐藤良子'],
+    ['T3', '2026/06/03', '170500', '施術', 'まつげ', '7000', 'スズキメイ', '鈴木芽衣']
+  ]);
+  check('会計明細の行: 時刻は会計時刻（startSrc=checkout）', k10.records.map(function (r) { return r.start + '|' + r.startSrc; }), ['1230|checkout', '1530|checkout', '1705|checkout']);
+  check('会計明細だけ → hourSource=checkout', engine.compute(k10.records, {}).trend.hourSource, 'checkout');
+  // 予約データ: 山田 6/1 10:00・佐藤 6/2 14:00 の来店（会計済み）。これからの予約（受付待ち）は無い（今日までの出力）
+  const yRows = [
+    ['ステータス', '来店日', '開始時間', 'フリガナ', 'お名前', '会計時合計金額'],
+    ['会計済み', '2026/06/01', '1000', 'ヤマダハナコ', '山田花子', '5000'],
+    ['会計済み', '2026/06/02', '1400', 'サトウリョウコ', '佐藤良子', '6000']
+  ];
+  const y10 = ingest.fromAOA(yRows);
+  const E1 = engine.compute(y10.records, {});
+  check('予約データ（今日まで）: これからの予約が無い（completedOnly）', E1.meta.completedOnly, true);
+  check('予約データ（今日まで）でも hourSource=start（会計時刻ではない）', E1.trend.hourSource, 'start');
+  const yFut = ingest.fromAOA(yRows.concat([['受付待ち', '2026/07/20', '1100', 'ヤマダハナコ', '山田花子', '']]));
+  check('予約データ（これからの予約あり）→ hourSource=start', engine.compute(yFut.records, {}).trend.hourSource, 'start');
+  // 結合: 山田・佐藤は予約データと組になり開始時間（10:00・14:00）のまま、鈴木は予約データに無い → 会計時刻 17:05
+  const m10 = ingest.mergeSources(y10.records, k10.records);
+  check('結合: 2件が組になり、1件は未突合の会計明細', [m10.report.matched, m10.report.unmatchedKaikei], [2, 1]);
+  check('結合: 組になった行は予約データの開始時間・未突合の行だけ会計時刻', m10.records.map(function (r) { return r.date + '|' + r.start + '|' + (r.startSrc || '予約データ'); }),
+    ['2026-06-01|1000|予約データ', '2026-06-02|1400|予約データ', '2026-06-03|1705|checkout']);
+  check('結合で未突合の会計明細がある → hourSource=mixed', engine.compute(m10.records, {}).trend.hourSource, 'mixed');
+  check('時刻のある来店が無い → hourSource=null', engine.compute([{ status: '会計済み', date: '2026-06-01', custKey: 'x', kaikeiTotal: 1000 }], {}).trend.hourSource, null);
+}
+
 console.log(`\n\x1b[1mSUMMARY\x1b[0m  \x1b[32m${pass} pass\x1b[0m · \x1b[31m${fail} fail\x1b[0m`);
 process.exit(fail > 0 ? 1 : 0);

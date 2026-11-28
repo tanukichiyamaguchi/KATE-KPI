@@ -113,6 +113,8 @@
         name: r.name || '(無名)', gender: r.gender, first: r.first,
         custKey: r.custKey || (r.name || '') + '|' + (r.phone || ''),
         start: typeof r.start === 'number' && isFinite(r.start) ? r.start : null,
+        // start の出どころ: 'checkout'＝会計明細の会計時刻（ingest.js fromKaikei）、'start'＝予約データの開始時間
+        startSrc: r.startSrc === 'checkout' ? 'checkout' : 'start',
         dur: typeof r.dur === 'number' && isFinite(r.dur) ? r.dur : null,
         yoyaku: taxAdj(num(r.yoyakuTotal)), planned: taxAdj(num(r.payPlanned)), kaikei: taxAdj(num(r.kaikeiTotal)),
         shohan: r.shohan || null, shohanAmt: taxAdj(num(r.shohanAmount)),
@@ -349,16 +351,22 @@
     // 間隔は「別の日の来店」どうしで測る（0日の間隔は数えない）。同じ日に会計が2件
     // ある方（まつげとまゆげを別々に予約した場合など）は、0日の間隔が入ると自分の
     // 周期が0日になり、来店の翌日から「周期超過＝呼び戻し候補」になってしまうため。
-    var gaps = [], custOwnCycle = {};
+    var gaps = [], custOwnCycle = {}, visitCycleCustomers = 0;
     visitedCusts.forEach(function (c) {
       var v = byCust[c.key].filter(function (r) { return r.isVisited && r.date; }).map(function (r) { return r.date; }).sort(function (a, b) { return a - b; });
       var ownGaps = [];
       for (var i = 1; i < v.length; i++) { var g = dayDiff(v[i], v[i - 1]); if (g > 0) { gaps.push(g); ownGaps.push(g); } }
       custOwnCycle[c.key] = ownGaps.length ? median(ownGaps) : null;
+      if (ownGaps.length) visitCycleCustomers++;   // 別の日に2回以上来店した方（周期の中央値の元になった人数）
     });
     // 別の日に2回来店した方がまだいない（開店直後・連携したばかり）ときは、周期そのものが無い。
     // 0日として扱うと、全員が来店の翌日から「周期超過＝呼び戻し候補」になるため null にする。
     var visitCycleMedianDays = gaps.length ? median(gaps) : null;
+    // 自分の間隔が無い方（来店1回だけ・同じ日の2件だけ）の周期は、お店全体の中央値に最低30日を付けたもの。
+    // 開店直後・連携直後は数人の短い間隔（3日後のお直しなど）だけで中央値が決まり、そのままだと
+    // 来店して数日の方まで「周期超過＝呼び戻し候補」になるため（cohortFixMatureDays と同じ下限）。
+    // お店全体の中央値そのもの（visitCycleMedianDays・画面の来店周期）は下限を付けずにそのまま出す。
+    var fallbackCycleDays = visitCycleMedianDays == null ? null : Math.max(visitCycleMedianDays, 30);
 
     // ---- Churn (visited customers with no next effective reservation) -------
     var churned = visitedCusts.filter(function (c) { return c.Fres < 2; });
@@ -1081,10 +1089,18 @@
         return visitedRows.filter(function (r) { return r.dow === d && r.start != null && clampHour(Math.floor(r.start / 100)) === h; }).length;
       });
     });
+    // ヒートマップに入れた来店の時刻の出どころ（画面の「会計時刻ベース」の表記用）。
+    // 'checkout'＝すべて会計明細の会計時刻、'start'＝すべて予約データの開始時間、'mixed'＝両方
+    // （予約データと結合できなかった会計明細の来店がある）、null＝時刻のある来店が無い。
+    // 「これからの予約があるか」ではなく、行ごとの出どころで決める（今日までの期間で出力した
+    // 予約データも開始時間なので「会計時刻ベース」ではない）。
+    var timedVisits = visitedRows.filter(function (r) { return r.dow != null && r.start != null; });
+    var checkoutTimed = timedVisits.filter(function (r) { return r.startSrc === 'checkout'; }).length;
+    var hourSource = !timedVisits.length ? null : checkoutTimed === timedVisits.length ? 'checkout' : checkoutTimed ? 'mixed' : 'start';
 
     // ---- RFM ----------------------------------------------------------------
     // ---- 呼び戻しリスト (M27・P4-5) --------------------------------------------
-    // 最終来店からの経過日数が、本人の来店周期（無ければ店舗全体の中央値）の
+    // 最終来店からの経過日数が、本人の来店周期（無ければ店舗全体の中央値・最低30日＝fallbackCycleDays）の
     // 1.5倍を超えている顧客に「周期超過」フラグを立てる。
     // 呼び戻しの対象は「周期超過」かつ「これからの予約（受付待ち・基準日より後）が
     // 入っていない」お客様。以前は周期超過だけで判定していたため、すでに次の予約を
@@ -1100,7 +1116,7 @@
     });
     var rfmCusts = visitedCusts.map(function (c) {
       var Rp = rScore(c.R), Fp = fScore(c.Fvis), Mp = mScore(c.M);
-      var ownCycle = custOwnCycle[c.key] != null ? custOwnCycle[c.key] : visitCycleMedianDays;
+      var ownCycle = custOwnCycle[c.key] != null ? custOwnCycle[c.key] : fallbackCycleDays;
       var cycleOverdue = c.R != null && ownCycle != null && c.R > ownCycle * 1.5;
       var nb = nextBookingByCust[c.key] || null;
       return {
@@ -1163,6 +1179,7 @@
         customers: baseN,
         repeatRate: round(repeatRate * 100, 1), fixationRate: round(fixationRate * 100, 1),
         nextReserveRate: nextReserveRate == null ? null : round(nextReserveRate * 100, 1), visitCycleMedianDays: visitCycleMedianDays,
+        visitCycleCustomers: visitCycleCustomers,   // 別の日に2回以上来店した方の人数（来店周期の中央値の母数）
         // 分母・分子（UI 明示用）: リピート率 = 2回予約到達 ÷ 来店客、固定化率 =
         // 実来店2回目&3回予約 ÷ 実来店2回目、次回予約取得率 = 次回確保来店 ÷ 来店。
         repeatNumer: funnel[1] ? funnel[1].people : 0, repeatDenom: baseN,
@@ -1180,7 +1197,7 @@
       trend: {
         dayOfWeek: dayOfWeek, monthlyCohort: monthlyCohort, coupons: coupons,
         menuTop: menuTop, nextResMenuRatio: nextResMenuRatio, couponRatio: couponRatio,
-        hourDow: hourDow, hourLabels: HOURS.map(function (h) { return h + '時'; })
+        hourDow: hourDow, hourLabels: HOURS.map(function (h) { return h + '時'; }), hourSource: hourSource
       },
       rfm: {
         total: rfmTotal, segments: segments, map: map, customers: rfmCusts,

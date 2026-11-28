@@ -33,6 +33,31 @@ function eq(label, got, want, tol) { record('independent', label, got, want, tol
 // 整合性: want もエンジンの出力（同じ値を別の経路で出しているかの確認）
 function consistent(label, got, want, tol) { record('consistency', label, got, want, tol); }
 
+// 中央値（昇順の配列）。空のときは null（間隔が1つも無い＝周期が無い。0 日にしない）
+const med = a => a.length ? (a.length % 2 ? a[(a.length - 1) / 2] : (a[a.length / 2 - 1] + a[a.length / 2]) / 2) : null;
+// README「呼び戻し候補」の別実装。周期超過＝最終来店からの日数が、本人の来店周期の1.5倍を超えている方。
+// 本人の来店周期＝別の日の来店どうしの間隔（0日は数えない）の中央値。自分の間隔が無い方（1回だけ・同じ日の
+// 2件だけ）はお店全体の中央値（最低30日）。お店全体でも間隔が1つも無いときは周期が無い（null）ので判定しない
+// （30日として判定しない）。visited: [{ key, v: 日付順の来店（.d）, last }]、gaps: お店全体の間隔（昇順）、
+// keysWithFuture: これからの予約（受付待ち・基準日より後）があるお客様
+function callbacksOf(visited, gaps, asOf, keysWithFuture) {
+  const dayMs = 86400000, fallback = gaps.length ? Math.max(med(gaps), 30) : null;
+  let callback = 0, overdueBooked = 0;
+  const cycle = {};
+  visited.forEach(c => {
+    const R = Math.round((asOf - c.last) / dayMs);
+    const own = [];
+    for (let i = 1; i < c.v.length; i++) { const g = Math.round((c.v[i].d - c.v[i - 1].d) / dayMs); if (g > 0) own.push(g); }
+    own.sort((a, b) => a - b);
+    const cyc = own.length ? med(own) : fallback;
+    const overdue = cyc != null && R > cyc * 1.5;
+    cycle[c.key] = cyc;
+    if (overdue && !keysWithFuture.has(c.key)) callback++;
+    if (overdue && keysWithFuture.has(c.key)) overdueBooked++;
+  });
+  return { callback, overdueBooked, cycle };
+}
+
 function run(TAX) {
   const tx = v => (v == null ? 0 : (typeof v === 'number' && isFinite(v) ? v : 0)) / (1 + TAX);
   // ---- normalize (independent) ----
@@ -114,8 +139,9 @@ function run(TAX) {
   const gaps = [];
   visited.forEach(c => { for (let i = 1; i < c.v.length; i++) { const g = Math.round((c.v[i].d - c.v[i - 1].d) / dayMs); if (g > 0) gaps.push(g); } });
   gaps.sort((a, b) => a - b);
-  const med = a => a.length ? (a.length % 2 ? a[(a.length - 1) / 2] : (a[a.length / 2 - 1] + a[a.length / 2]) / 2) : 0;
   eq(pre + 'visitCycleMedianDays', S.visitCycleMedianDays, med(gaps));
+  // 来店周期の母数: 別の日に2回以上来店した方（来店日が2種類以上ある方）の人数（5人未満なら画面は「—」）
+  eq(pre + 'visitCycleCustomers', S.visitCycleCustomers, visited.filter(c => new Set(c.v.map(r => +r.d)).size >= 2).length);
 
   // funnel
   const maxFres = Math.max(...visited.map(c => c.Fres));
@@ -373,19 +399,9 @@ function run(TAX) {
 
   // ---- 呼び戻し対象＝周期超過かつ、これからの予約なし --------------------------
   const keysWithFuture = new Set(fut.map(r => r.key));
-  let wantCallback = 0, wantOverdueBooked = 0;
-  visited.forEach(c => {
-    const R = Math.round((asOf - c.last) / dayMs);
-    const own = [];
-    for (let i = 1; i < c.v.length; i++) { const g = Math.round((c.v[i].d - c.v[i - 1].d) / dayMs); if (g > 0) own.push(g); }
-    own.sort((a, b) => a - b);
-    const cyc = own.length ? med(own) : med(gaps);
-    const overdue = R > cyc * 1.5;
-    if (overdue && !keysWithFuture.has(c.key)) wantCallback++;
-    if (overdue && keysWithFuture.has(c.key)) wantOverdueBooked++;
-  });
-  eq(pre + 'rfm.callbackCount', E.rfm.callbackCount, wantCallback);
-  eq(pre + 'rfm.overdueWithBooking', E.rfm.overdueWithBooking, wantOverdueBooked);
+  const cb = callbacksOf(visited, gaps, asOf, keysWithFuture);
+  eq(pre + 'rfm.callbackCount', E.rfm.callbackCount, cb.callback);
+  eq(pre + 'rfm.overdueWithBooking', E.rfm.overdueWithBooking, cb.overdueBooked);
   eq(pre + 'rfm hasUpcoming count', E.rfm.customers.filter(c => c.hasUpcoming).length, visited.filter(c => keysWithFuture.has(c.key)).length);
 
   // 整合性（エンジンの出力どうし）: Σ スタッフの月次 == 店舗の月次（全行に担当スタッフがいるとき）
@@ -463,6 +479,40 @@ function run(TAX) {
     consistent(pre + st.name + ' periods.last3.nextDen == avgRecent.nextResDen', st.periods.last3.nextDen, st.avgRecent.nextResDen);
     eq(pre + st.name + ' growthFocus（提案しない）', st.growthFocus.reason, 'censored');
   });
+})();
+
+// ---- 別の日に2回来店した方がいない（開店直後・連携直後）: 来店周期も、1回だけの方の周期も無い --------
+// 基準日 7/3。A＝4/1 の1回（93日前）、B＝5/1 に同じ日の2件（0日の間隔は数えない・63日前）、C＝6/20 の1回（13日前）、
+// D＝4/15 の1回（79日前）＋これからの予約 7/20。間隔が1つも無いので、お店全体の中央値も、1回だけの方の周期も
+// 無い（null）→ だれも周期超過にならない（呼び戻し0人・周期超過で予約あり0人）。周期を 30日（中央値0の
+// Math.max(0, 30)）とすると、A・B が呼び戻し、D が周期超過で予約あり（45日を超える）になってしまう。
+(function noGaps() {
+  const pre = '[別の日の来店なし] ', asOf = new Date(2026, 6, 3), dayMs = 86400000;
+  const mk = (key, date, status) => ({ status: status || '会計済み', staff: 'S', date, start: 1000, dur: 60, custKey: key, name: key, route: '電話', yoyakuTotal: 5000, kaikeiTotal: status ? 0 : 5000 });
+  const rows = [mk('A', '2026-04-01'), mk('B', '2026-05-01'), mk('B', '2026-05-01'), mk('C', '2026-06-20'), mk('D', '2026-04-15'), mk('D', '2026-07-20', '受付待ち')];
+  const E = engine.compute(rows, { asOf: AS_OF, taxRate: 0.1 });
+  // 別実装: 生の行から、お客様ごとの来店（会計済み・日付順）と、これからの予約（受付待ち・基準日より後）を作る
+  const day = s => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s); return new Date(+m[1], +m[2] - 1, +m[3]); };
+  const byKey = new Map();
+  rows.forEach(r => { if (!byKey.has(r.custKey)) byKey.set(r.custKey, []); byKey.get(r.custKey).push(r); });
+  const visited = [], gaps = [];
+  byKey.forEach((rs, key) => {
+    const v = rs.filter(r => r.status === '会計済み').map(r => ({ d: day(r.date) })).sort((a, b) => a.d - b.d);
+    if (!v.length) return;
+    visited.push({ key, v, last: v[v.length - 1].d });
+    for (let i = 1; i < v.length; i++) { const g = Math.round((v[i].d - v[i - 1].d) / dayMs); if (g > 0) gaps.push(g); }
+  });
+  gaps.sort((a, b) => a - b);
+  const keysWithFuture = new Set(rows.filter(r => r.status === '受付待ち' && day(r.date) > asOf).map(r => r.custKey));
+  const want = callbacksOf(visited, gaps, asOf, keysWithFuture);
+  // 別実装そのものも上の手計算どおりか（間隔0個 → 周期 null が4人 → 呼び戻し0人・周期超過で予約あり0人）
+  eq(pre + '別実装の値＝手計算（間隔・周期・呼び戻し・予約あり）', [gaps, want.cycle, want.callback, want.overdueBooked], [[], { A: null, B: null, C: null, D: null }, 0, 0]);
+  eq(pre + 'お客様の数', E.store.customers, visited.length);
+  eq(pre + 'visitCycleMedianDays（間隔が無い → null）', E.store.visitCycleMedianDays, med(gaps));
+  eq(pre + 'visitCycleCustomers', E.store.visitCycleCustomers, visited.filter(c => new Set(c.v.map(r => +r.d)).size >= 2).length);
+  eq(pre + 'rfm.callbackCount', E.rfm.callbackCount, want.callback);
+  eq(pre + 'rfm.overdueWithBooking', E.rfm.overdueWithBooking, want.overdueBooked);
+  E.rfm.customers.forEach(c => eq(pre + c.name + ' ownCycle（周期が無い → null）', c.ownCycle, want.cycle[c.name]));
 })();
 console.log('\n\x1b[1m■ 独立検算（エンジンとは別実装で再計算して突合・税込／税抜）\x1b[0m');
 failList.forEach(f => console.log('  \x1b[31mFAIL\x1b[0m  ' + f));

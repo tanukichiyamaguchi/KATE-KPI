@@ -31,4 +31,25 @@ function sampleRows() { return globalThis.KATE.SAMPLE_RESERVATIONS.map(r => Obje
 function targetsCsv() {
   return ['月,お店,momo,aoi,データ更新日時', '2026/07/01,1200000,700000,500000,2026/07/03 23:10:00', '毎月,1000000,600000,400000,'].join('\n');
 }
-module.exports = { sampleCsv, targetsCsv, recordsCsv, sampleRows };
+// 会計済みの予約レコードを、本物の「会計明細」（POS の会計エクスポート。ingest.js の fromKaikei が読む形式）の
+// CSV にする。1回の来店（会計ID）につき施術の行を1行、店販があれば店販の行をもう1行（金額の合計＝会計時合計金額、
+// 店販の行の金額＝会計時店販金額）。お客様名（フリガナ）にはサンプルの custKey を入れるので、名寄せの結果は
+// 予約データの CSV（recordsCsv）と同じになる。会計時間は会計の時刻なので、予約の終了時間を HHMMSS にしたもの。
+const KAIKEI_COLS = ['会計ID', '会計日', '会計時間', '区分', 'メニュー・店販・割引・サービス・オプション', 'カテゴリ', '金額',
+  'スタッフ', 'お客様名（フリガナ）', 'お客様名', '予約経路', '指名', '性別', '新規再来'];
+function kaikeiCsv(rows) {
+  const out = [KAIKEI_COLS.join(',')];
+  rows.filter(r => r.status === '会計済み').forEach((r, i) => {
+    const total = Number(r.kaikeiTotal) || 0, retail = Number(r.shohanAmount) || 0;
+    const hasRetail = retail > 0 || !!(r.shohan && String(r.shohan).trim());
+    const hhmm = Number(String(r.end != null ? r.end : (r.start != null ? r.start : '')).replace(':', ''));
+    const time = hhmm ? String(hhmm * 100).padStart(6, '0') : '';
+    const shinki = /^はい/.test(r.first || '') ? '新規' : /^いいえ/.test(r.first || '') ? '再来' : '';
+    const head = ['K' + (i + 1), r.date, time];
+    const tail = [r.staff, r.custKey, r.name, r.route, r.shimei, r.gender, shinki];
+    out.push(head.concat(['施術', r.menu || r.coupon || '施術', r.menuCat || '', total - retail], tail).map(cell).join(','));
+    if (hasRetail) out.push(head.concat(['店販', r.shohan || '店販', r.shohanCat || '', retail], tail).map(cell).join(','));
+  });
+  return out.join('\n');
+}
+module.exports = { sampleCsv, targetsCsv, recordsCsv, sampleRows, kaikeiCsv };

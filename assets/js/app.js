@@ -439,9 +439,14 @@
   // m は engine の month（store.month / staff.month）。who は 'store' かスタッフ名。
   // 予約込みの見込みを出せるか（データに「これからの予約」があるか）。出せないときの理由。
   function bookedTracked(m) { return !m.booked || m.booked.tracked !== false; }
+  // 計算に使っているデータに予約データ（ステータス列のある形式）が入っているか。キャンセル・受付待ちの
+  // 行があれば予約データ。それらが1行も無くても（会計済みだけで出力した予約データなど）、予約データとして
+  // 読み込んだシート・ファイルを使っていれば予約データ（state.sources.yoyaku は予約データの形式を読んだ
+  // ときだけ入る。同梱のサンプルデータでは入らない）。会計明細だけのときは false。
+  function reservationData() { return state.analytics.meta.hasReservationRows || !!state.sources.yoyaku; }
   function noBookingReason() {
-    return state.analytics.meta.hasReservationRows
-      ? 'データに今日より後の予約が入っていないため、予約込みの見込みは出せません（予約データを出力する期間に、これからの日付を含めてください）。'
+    return reservationData()
+      ? 'データに今日より後の予約が入っていないため、予約込みの見込みは出せません（予約データを、これからの日付の予約（受付待ち）も含めて出力してください）。'
       : '会計明細には予約が含まれないため、予約込みの見込みは出せません（予約データを連携すると表示されます）。';
   }
   // 累計グラフの線の説明。実際に描く線（予約込み・目標ペース・先月は条件しだい）だけを書く。
@@ -463,8 +468,8 @@
   // ここから作る（予約データを連携しているのに「会計明細のみ」「予約データを連携すると」と
   // 書かないように）。tag: 短い注記／why: 「〜ない」で終わる理由（後ろに「ため」を付ける）／fix: 直し方
   function noFutureCause() {
-    return state.analytics.meta.hasReservationRows
-      ? { tag: '今後の予約がデータに無いため', why: 'データに今日より後の予約が入っていない', fix: '予約データを出力する期間に、これからの日付を含めると表示されます' }
+    return reservationData()
+      ? { tag: '今後の予約がデータに無いため', why: 'データに今日より後の予約が入っていない', fix: '予約データを、これからの日付の予約（受付待ち）も含めて出力すると表示されます' }
       : { tag: '会計明細のみのため', why: '会計明細だけのデータには「これからの予約」が含まれない', fix: '予約データを連携すると表示されます' };
   }
   function monthCard(m, o) {
@@ -615,8 +620,15 @@
     return '<div class="next-hint hint-good">' + svgInline('star') + ' <b>' + (last ? monthJa(last.m) : mo) + 'は自己ベストを更新しました</b>：' + out.join('・') + '</div>';
   }
   // 来店周期（お店全体の中央値）。別の日に2回来店した方がいないときは null（周期が無い）。
-  function cycleValue(d) { return d == null ? '—' : F.int(d) + '<span class="u">日</span>'; }
-  function cycleSub(d) { return d == null ? '別の日に2回来店した方がまだいません' : '来店の間隔の中央値'; }
+  // その方が5人未満（n＝store.visitCycleCustomers）のあいだは、数人の間隔（数日後のお直しなど）だけで
+  // 決まる値なので「—」にして、人数と中央値を添える（率の「5件未満は出さない」と同じ考え方）。
+  function cycleShown(d, n) { return d != null && n >= MIN_DEN; }
+  function cycleValue(d, n) { return cycleShown(d, n) ? F.int(d) + '<span class="u">日</span>' : '—'; }
+  function cycleSub(d, n) {
+    return d == null ? '別の日に2回来店した方がまだいません'
+      : !cycleShown(d, n) ? '別の日に2回来店した方がまだ少ないため（' + F.int(n) + '人・中央値' + d + '日）'
+      : '来店の間隔の中央値';
+  }
   function svgInline(name) { return '<span style="display:inline-block;width:18px;height:18px;vertical-align:-3px;color:var(--good-ink)">' + svgIco(name) + '</span>'; }
 
   function renderHome() {
@@ -756,7 +768,8 @@
           help: '来店されたお客様1人あたりの累計売上（実績）。「予測」は今の客単価が続くと仮定し、1回〜5回到達率の合計（期待来店回数）を掛けた見込み。',
           value: yenHtml(s.ltv.current), sub: '予測 ' + yen(s.ltv.predicted) + '（期待来店 ' + s.ltv.expectedVisits + '回）' }) +
         tile({ icon: 'clock', color: 'var(--cat-new)', label: '来店周期', kpi: 'store-cycle',
-          help: '同じお客様の来店と来店の間隔（日数）の中央値。同じ日の2件目は間隔に数えません。', value: cycleValue(s.visitCycleMedianDays), sub: cycleSub(s.visitCycleMedianDays) }) +
+          help: '同じお客様の来店と来店の間隔（日数）の中央値。同じ日の2件目は間隔に数えません。別の日に2回来店した方が5人未満のあいだは、数人の間隔で決まってしまうため「—」と表示します。呼び戻し候補の判定では、1回だけの方はお店全体の中央値（最低30日）を使います。',
+          value: cycleValue(s.visitCycleMedianDays, s.visitCycleCustomers), sub: cycleSub(s.visitCycleMedianDays, s.visitCycleCustomers) }) +
         '</div></div>';
       html += card({
         col: 'col-12', title: '月ごとの数字' , icon: 'yen', color: 'var(--cat-sales)',
@@ -802,9 +815,14 @@
       }
     } else if (seg === 'repeat') {
       var fLast = s.funnel[s.funnel.length - 1] || { n: 1 };
+      // 来店周期の中央値（来店周期のタイルと同じく、別の日に2回来店した方が5人未満なら「—」にして人数と中央値を添える）
+      var cycD = s.visitCycleMedianDays, cycN = s.visitCycleCustomers;
+      var cycText = cycD == null ? '<b>—（別の日に2回来店した方がまだいません）</b>'
+        : cycleShown(cycD, cycN) ? '<b>' + cycD + '日</b>'
+        : '<b>—</b>（別の日に2回来店した方がまだ少ないため。' + F.int(cycN) + '人の中央値は' + cycD + '日）';
       html += card({
         col: 'col-5', title: '定着・リピート', icon: 'repeat', color: 'var(--cat-repeat)',
-        sub: '来店されたお客様 ' + F.int(s.customers) + '人が母数。来店周期の中央値 <b>' + (s.visitCycleMedianDays == null ? '—（別の日に2回来店した方がまだいません）' : s.visitCycleMedianDays + '日') + '</b>',
+        sub: '来店されたお客様 ' + F.int(s.customers) + '人が母数。来店周期の中央値 ' + cycText,
         body: '<div class="cell-list"><div id="mRepeat" data-kpi="repeat-rate"></div><div id="mNext" data-kpi="next-reserve-rate"></div><div id="mFix" data-kpi="fixation-rate"></div></div>'
       });
       html += card({
@@ -826,14 +844,19 @@
     } else {
       html += card({
         col: 'col-12', title: '曜日別', icon: 'reservations', color: 'var(--cat-visits)',
-        sub: '来店の多い曜日と、次回予約・客単価・LTV の曜日差' + help('曜日ごとに来店数・次回予約率・客単価・LTVを集計。次回予約率はその曜日の来店のうち次の予約・来店があった割合。LTVはその曜日に初回来店したお客様の累計売上の平均。' + nextCensHelp()),
+        // 次回予約率の「—」は理由ごとに説明する（再来待ちは、これからの予約がデータに無いときだけ出る）
+        sub: '来店の多い曜日と、次回予約・客単価・LTV の曜日差' + help('曜日ごとに来店数・次回予約率・客単価・LTVを集計。次回予約率はその曜日の来店のうち次の予約・来店があった割合。率を出せない曜日は棒の代わりに「—」を置き、触れると理由が出ます（件数不足＝数える来店が5件未満、来店なし＝その曜日の来店が無い' + (A.meta.completedOnly ? '、再来待ち＝直近の月の来店しか無い' : '') + '）。LTVはその曜日に初回来店したお客様の累計売上の平均。' + nextCensHelp()),
         body: '<div class="segmented" id="dowSeg" role="group" aria-label="曜日別に表示する指標" style="margin-bottom:6px">' +
           [['visits', '来店数'], ['nextRes', '次回予約率'], ['spend', '客単価'], ['ltv', 'LTV']].map(function (o) { return '<button type="button" data-m="' + o[0] + '" aria-pressed="' + (o[0] === trendMetric ? 'true' : 'false') + '"' + (o[0] === trendMetric ? ' class="active"' : '') + '>' + o[1] + '</button>'; }).join('') +
-          '<span class="seg-thumb" id="dowThumb"></span></div>' + chartBox('cDow', 250)
+          '<span class="seg-thumb" id="dowThumb"></span></div>' + chartBox('cDow', 250) +
+          // 次回予約率で「—」にした曜日の理由と、直近の月を除いている旨（drawDow が書く。無いときは隠す）
+          '<p class="note-inline" id="cDowNote" aria-live="polite" style="margin:6px 0 0" hidden></p>'
       });
       html += card({
         col: 'col-12', title: '時間帯 × 曜日', icon: 'clock', color: 'var(--cat-new)',
-        sub: '来店の多い時間帯（数字は来店件数）' + (A.meta.completedOnly ? '（会計時刻ベース）' : '') + help('来店時刻（予約データがあれば来店開始時間、無ければ会計時刻）を9〜20時の範囲に集計した来店件数。'),
+        // 「会計時刻ベース」は、来店時刻が実際に会計明細の会計時刻のときだけ書く（engine の trend.hourSource）。
+        // 今日までの期間で出力した予約データ（これからの予約が無い）も、時刻は予約データの開始時間。
+        sub: '来店の多い時間帯（数字は来店件数）' + (t.hourSource === 'checkout' ? '（会計時刻ベース）' : t.hourSource === 'mixed' ? '（一部は会計時刻）' : '') + help('来店時刻（予約データがあれば来店開始時間、無ければ会計時刻）を9〜20時の範囲に集計した来店件数。'),
         body: chartBox('cHourDow', 0)
       });
     }
@@ -1277,14 +1300,53 @@
   // ===================== 曜日別（「お店」タブ ＞ 曜日・時間） ===================
   var trendMetric = 'visits';
   function drawDow() {
-    var t = state.analytics.trend;
-    var meta = { visits: { fmt: function (v) { return v + '件'; }, name: '来店数', color: '--cat-visits', max: null, pct: false }, nextRes: { fmt: function (v) { return v.toFixed(0) + '%'; }, name: '次回予約率', color: '--cat-repeat', max: 100, pct: true }, spend: { fmt: yen, name: '客単価', color: '--cat-spend', max: null, pct: false }, ltv: { fmt: yen, name: 'LTV', color: '--cat-sales', max: null, pct: false } }[trendMetric];
+    var t = state.analytics.trend, metric = trendMetric;
+    var meta = { visits: { fmt: function (v) { return v + '件'; }, name: '来店数', color: '--cat-visits', max: null, pct: false }, nextRes: { fmt: function (v) { return v.toFixed(0) + '%'; }, name: '次回予約率', color: '--cat-repeat', max: 100, pct: true }, spend: { fmt: yen, name: '客単価', color: '--cat-spend', max: null, pct: false }, ltv: { fmt: yen, name: 'LTV', color: '--cat-sales', max: null, pct: false } }[metric];
+    // 次回予約率を出せない曜日は、0% と見分けがつくよう棒を描かず「—」を置き、触れると理由を出す。
+    //  wait＝再来待ち（直近の月＝月末から30日経っていない月の来店しか無い。engine の nextRes が null）
+    //  few ＝件数不足（数える来店が5件未満。月ごとの数字と同じく率を出さない。engine の値はそのまま）
+    //  none＝来店なし
+    var isNext = metric === 'nextRes';
+    var why = t.dayOfWeek.map(function (d) {
+      if (!isNext) return null;
+      return d.nextRes == null ? 'wait' : !d.visits ? 'none' : d.nextDen < MIN_DEN ? 'few' : null;
+    });
+    var tips = t.dayOfWeek.map(function (d, i) {
+      return why[i] === 'wait' ? '再来待ち' : why[i] === 'few' ? '件数不足（' + F.int(d.nextDen) + '件）' : why[i] === 'none' ? '来店なし' : null;
+    });
+    var values = t.dayOfWeek.map(function (d, i) { var v = d[metric]; return why[i] || v == null ? null : meta.pct ? v * 100 : v; });
+    var daysOf = function (k) { return t.dayOfWeek.filter(function (d, i) { return why[i] === k; }).map(function (d) { return d.d; }).join('・'); };
+    var cens = state.analytics.meta.completedOnly;
+    // 来店のある曜日のどれにも率を出せない（1か月分だけの会計明細など）ときは、空の 0〜100% の枠ではなく文で伝える
+    var noneShown = isNext && t.dayOfWeek.some(function (d) { return d.visits > 0; }) && !t.dayOfWeek.some(function (d, i) { return d.visits > 0 && !why[i]; });
+    var allWait = noneShown && t.dayOfWeek.every(function (d, i) { return !d.visits || why[i] === 'wait'; });
+    var parts = [];
+    if (daysOf('wait')) parts.push(daysOf('wait') + '：再来待ち（直近の月の来店しか無い曜日）');
+    if (daysOf('few')) parts.push(daysOf('few') + '：件数不足（5件未満のため率を出しません）');
+    if (daysOf('none')) parts.push(daysOf('none') + '：来店なし');
+    // 理由は2つ: これからの予約が無いので直近の月の来店は数えない（noFutureCause）＋データがその月の来店だけ（期間が短い）
+    var message = !noneShown ? ''
+      : allWait ? '次回予約率は再来待ちです（' + noFutureCause().why + 'ため、月末から30日経っていない月の来店は数えません。このデータにはその月の来店しかありません）。'
+      : '次回予約率を出せる曜日がまだありません。' + parts.join('。') + '。' + (cens ? '※直近の月の来店は再来待ちのため除いています。' : '');
+    // グラフの下の注記: 「—」にした曜日とその理由、これからの予約が無いときは直近の月を除いている旨
+    var noteText = !isNext || noneShown ? ''
+      : (parts.length ? parts.join('。') + '。' : '') + (cens ? '※直近の月の来店は再来待ちのため除いています。' : '');
+    var note = $('#cDowNote');
+    if (note) { note.textContent = noteText; note.hidden = !noteText; }
     draw('cDow', function (el) {
+      if (message) {
+        el.style.minHeight = '0px';
+        el.innerHTML = '';
+        var msg = document.createElement('div'); msg.className = 'empty-note'; msg.textContent = message;
+        el.appendChild(msg);
+        return;
+      }
+      el.style.minHeight = '250px';
       C.columns(el, {
         groups: t.dayOfWeek.map(function (d) { return d.d; }),
-        // 次回予約率が出せない曜日（直近の月の来店しか無い＝再来待ち）は null（棒を描かない）
-        series: [{ name: meta.name, color: cvar(meta.color), values: t.dayOfWeek.map(function (d) { var v = d[trendMetric]; return v == null ? null : meta.pct ? v * 100 : v; }) }],
-        valueFmt: meta.fmt, yFmt: meta.pct ? function (v) { return v.toFixed(0) + '%'; } : F.compact, yMax: meta.max, height: 250
+        series: [{ name: meta.name, color: cvar(meta.color), values: values }],
+        valueFmt: meta.fmt, yFmt: meta.pct ? function (v) { return v.toFixed(0) + '%'; } : F.compact, yMax: meta.max, height: 250,
+        nullLabel: isNext ? '—' : null, nullTips: tips
       });
     });
   }
@@ -1297,7 +1359,8 @@
     var upcoming = r.customers.filter(function (c) { return c.hasUpcoming; }).length;
     // これからの予約がデータに無い（会計明細だけ・今日までの予約データ）なら、予約の有無は「無い」ではなく「分からない」
     var noBook = A.meta.completedOnly;
-    var noBookWhy = A.meta.hasReservationRows ? 'データに今日より後の予約が入っていません' : '会計明細には予約が含まれません';
+    // 「次の予約あり」タイルの補足（それだけで1文。後ろに「ため」は付けない。理由＋「ため」は nfc.why を使う）
+    var noBookWhy = reservationData() ? 'データに今日より後の予約が入っていません' : '会計明細には予約が含まれません';
     var nfc = noFutureCause();
     var html = '<div class="view-title">顧客</div><div class="view-lead">来店されたお客様 ' + F.int(r.total) + '人を、最終来店(R)・来店回数(F)・累計売上(M)で9つのグループに分けています。' + taxLead() + dataStamp() + '</div>';
     html += '<div class="tiles t4">' +
@@ -1308,9 +1371,9 @@
         : tile({ icon: 'reservations', color: 'var(--cat-visits)', label: '次の予約あり', value: F.int(upcoming) + '<span class="u">人</span>', sub: r.total ? '来店されたお客様の ' + pct(upcoming / r.total * 100, 0) : '' ,
             help: 'これからの来店予定（受付待ち・集計基準日より後）の予約が入っているお客様。' })) +
       tile({ icon: 'phone', color: 'var(--cat-sales)', label: '呼び戻し候補', value: F.int(r.callbackCount) + '<span class="u">人</span>', sub: noBook ? '周期を過ぎた方（予約の有無は不明）' : '周期を過ぎて、次の予約なし',
-        help: '最終来店からの日数が、そのお客様の来店周期（来店2回以上の方は本人の間隔の中央値、1回の方はお店全体の中央値。同じ日の2件目は間隔に数えません。お店全体でも別の日に2回来店した方がまだいないときは、周期が無いので判定しません）の1.5倍を超えていて、<b>これからの予約が入っていない</b>お客様。すでに次の予約が入っている方は、周期を過ぎていても候補に入れません。' +
+        help: '最終来店からの日数が、そのお客様の来店周期の1.5倍を超えていて、<b>これからの予約が入っていない</b>お客様。来店周期は、来店2回以上の方は本人の間隔の中央値、1回だけの方はお店全体の中央値（最低30日）です。同じ日の2件目は間隔に数えません。お店全体でも別の日に2回来店した方がまだいないときは、周期が無いので判定しません。すでに次の予約が入っている方は、周期を過ぎていても候補に入れません。' +
           (noBook ? '<br>' + nfc.why + 'ため、すでに次の予約を入れている方を見分けられず、周期を過ぎた方をすべて候補にしています。' : '') }) +
-      tile({ icon: 'clock', color: 'var(--cat-new)', label: '来店周期', value: cycleValue(A.store.visitCycleMedianDays), sub: cycleSub(A.store.visitCycleMedianDays) }) +
+      tile({ icon: 'clock', color: 'var(--cat-new)', label: '来店周期', value: cycleValue(A.store.visitCycleMedianDays, A.store.visitCycleCustomers), sub: cycleSub(A.store.visitCycleMedianDays, A.store.visitCycleCustomers) }) +
       '</div>';
 
     html += secH('9つのグループ' + help('R（最終来店からの日数）・F（来店回数）をそれぞれ5段階の点数にして、その組み合わせでグループを決めます（区分の境目は元のKPIワークブックの固定値）。行をタップすると、平均の R・F・M が開きます。'), '価値の高い順');
@@ -1332,7 +1395,7 @@
     html += card({ col: 'col-6', title: 'F × R マップ', icon: 'rfm', color: 'var(--cat-sales)', sub: '縦＝来店回数（F5が多い）、横＝最終来店（R5が最近）。数字は人数' + help('縦軸＝来店回数(F)の点数、横軸＝最終来店(R)の点数（5が最近）。各マスの数字は、その組み合わせに当てはまるお客様の人数。'), body: chartBox('cHeat', 0) });
     html += card({ col: 'col-6', title: '呼び戻し候補（累計売上の高い順）', icon: 'phone', color: 'var(--cat-sales)',
       sub: noBook
-        ? '周期を過ぎたお客様（' + noBookWhy + 'ため、次の予約の有無は確認できません）'
+        ? '周期を過ぎたお客様（' + nfc.why + 'ため、次の予約の有無は確認できません）'
         : '周期を過ぎていて、次の予約が入っていないお客様' + (r.overdueWithBooking ? '（周期を過ぎていても予約がある ' + F.int(r.overdueWithBooking) + '人は除いています）' : ''),
       body: overdue.length
         ? '<div class="cell-list">' + overdue.map(function (c) {
@@ -1398,8 +1461,8 @@
       { k: 'M', label: 'M', unit: '(¥)', help: '累計売上（Monetary）。' },
       { k: 'seg', label: 'グループ', help: 'R・F の点数の組み合わせから決まる9つのグループ。' },
       { k: 'callback', label: '呼び戻し', help: noBook
-          ? '「周期超過」＝最終来店からの日数が、そのお客様の来店周期の1.5倍を超えている方。' + noFutureCause().why + 'ため、次の予約の有無が見えず、予約が入っている方も含みます。それ以外は本人の来店周期の目安を表示。'
-          : '「対象」＝最終来店からの日数が、そのお客様の来店周期の1.5倍を超えていて、これからの予約が無い方。「予約」＝次の予約が入っている方（日付つき）。それ以外は本人の来店周期の目安を表示。' }
+          ? '「周期超過」＝最終来店からの日数が、そのお客様の来店周期の1.5倍を超えている方。' + noFutureCause().why + 'ため、次の予約の有無が見えず、予約が入っている方も含みます。それ以外は本人の来店周期の目安を表示。来店周期は、1回だけの方はお店全体の中央値（最低30日）。'
+          : '「対象」＝最終来店からの日数が、そのお客様の来店周期の1.5倍を超えていて、これからの予約が無い方。「予約」＝次の予約が入っている方（日付つき）。それ以外は本人の来店周期の目安を表示。来店周期は、1回だけの方はお店全体の中央値（最低30日）。' }
     ];
     // 見出しは列見出し（th）のまま並べ替えの状態（aria-sort）を持ち、並べ替えは中の <button> で行う。
     // 説明（ⓘ）のボタンは並べ替えのボタンの外に置く（ボタンの中にボタンを入れない）。
@@ -1779,9 +1842,9 @@
         '<li><b>今月と先月の同じ時期（ホーム）</b>：今月＝集計基準日の月の1日〜基準日の会計済み（実績）。先月の同じ時期＝先月の1日〜同じ日。予約込み＝実績＋今月中の受付待ち（基準日より後）の予約金額。</li>' +
         '<li><b>月ごとの数字</b>：会計済み（実績）のみ。直近3ヶ月＝確定3ヶ月の月平均（来店のあった月数で割る）、先月＝その月の合計、今月＝1日〜基準日の合計。これからの予約がデータに無いとき（会計明細だけ、または今日までの期間で出力した予約データ）は、月末から30日経っていない月の来店を次回予約率から除きます（再来待ち）。</li>' +
         '<li><b>月の売上目標</b>：スプレッドシートの「目標」タブ（税抜）。達成率＝実績 ÷ 目標（100%に届くまでは最大99%と表示）、目標ペース＝目標 ×（基準日の日 ÷ その月の日数）。</li>' +
-        '<li><b>来店周期</b>：同じお客様の、別の日の来店どうしの間隔の中央値（同じ日の2件目は間隔に数えない）。</li>' +
-        '<li><b>呼び戻し候補</b>：最終来店からの日数が本人の来店周期（1回だけの方はお店全体の中央値）の1.5倍を超え、<b>これからの予約が入っていない</b>お客様（これからの予約がデータに無いときは予約の有無が見えないため、周期を過ぎた方すべて）。</li>' +
-        '<li><b>次の一手</b>：リピート率（目安70%）・固定化率（目安60%）のうち、その率の分母が20人以上のものから、目安との差がいちばん大きい1つ。判定できた率がすべて目安以上なら「達成」と表示（分母が足りず判定していない率については達成とは書かない）。会計明細だけのデータでは提案を出さない。</li>' +
+        '<li><b>来店周期</b>：同じお客様の、別の日の来店どうしの間隔の中央値（同じ日の2件目は間隔に数えない）。別の日に2回来店した方が5人未満のあいだは「—」と表示（人数と中央値を添える）。</li>' +
+        '<li><b>呼び戻し候補</b>：最終来店からの日数が本人の来店周期の1.5倍を超え、<b>これからの予約が入っていない</b>お客様（これからの予約がデータに無いときは予約の有無が見えないため、周期を過ぎた方すべて）。1回だけの方はお店全体の中央値（最低30日）を来店周期とする。</li>' +
+        '<li><b>次の一手</b>：リピート率（目安70%）・固定化率（目安60%）のうち、その率の分母が20人以上のものから、目安との差がいちばん大きい1つ。判定できた率がすべて目安以上なら「達成」と表示（分母が足りず判定していない率については達成とは書かない）。これからの予約がデータに無いとき（会計明細だけ、または今日までの期間で出力した予約データ）は提案を出さない。</li>' +
         '<li><b>育てた常連</b>：初回を担当したお客様のうち、実際に2回来店して3回目のご予約（受付待ちを含む）まで進んだ方の人数（全期間の累計）。</li>' +
         '<li><b>自分の推移・自己ベスト</b>：確定した月（今月を除く）で比べる。客単価・次回予約率は件数で重み付けした平均で、来店5件未満の月は除く。</li>' +
         '<li><b>店販顧客比率</b> ＝ 店販（物販）を購入した<b>人数</b> ÷ 来店した<b>人数</b>。<b>店販単価</b>は「店販金額 ÷ 店販のあった会計数」（1人が複数回購入する場合があるため会計単位）。</li>' +

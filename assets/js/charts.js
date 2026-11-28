@@ -438,6 +438,17 @@
     var labelRoom = oneBar ? Math.max((opts.stacked ? barW : bw) + 8, band - 4) : bw + GAP + 2;
     var labelFont = oneBar ? VALUE_FONT : 10.5;
     var labels = [];
+    // 下端の印（値の無い項目の「—」・0 の棒の数値）に触れるための透明な範囲（opts.nullLabel のグラフだけ）。
+    // 印のまわりだけにする: 幅は帯（複数系列は棒1本ぶん）で最大 44px、高さは下端の 34px 上から 10px 下まで。
+    // 以前は項目の高さいっぱいだったため、その列に指を置いて縦になぞってもページがスクロールしなかった
+    // （enableDragReveal は、触れる範囲の上で始まったなぞりをグラフの操作として扱う）。
+    var taps = [];
+    function baseTap(midX) {
+      var tw = Math.min(44, series.length === 1 ? band : bw + GAP), top = Math.max(padT, padT + plotH - 34);
+      var r = svgEl('rect', { x: midX - tw / 2, y: top, width: tw, height: padT + plotH + 10 - top, fill: 'transparent', 'class': 'kate-hit' });
+      svg.appendChild(r); taps.push(r);
+      return r;
+    }
 
     drawYAxis(svg, scale, padL, w, padR, yat, opts.yFmt);
 
@@ -467,19 +478,48 @@
         // ごく細い棒（5px 未満）のグラフには付けない。
         var showBarLabels = bw >= 5;
         series.forEach(function (s, si) {
+          // 棒の左端。単系列の棒は帯の中央（項目名の真上）に置く。以前は複数系列と同じく帯の 72% の幅の
+          // 左端から並べていたため、棒の太さが上限（26px）で止まる広い画面ほど、棒・数値・「—」が項目名より
+          // 左にずれていた（曜日別で 768px 約19px・1280px 約40px）。複数系列の横並びは従来どおり。
+          var x = series.length === 1 ? cx - bw / 2 : cx - innerW / 2 + si * (bw + GAP);
+          // 値の無い項目（null）: opts.nullLabel を渡したグラフ（曜日別の次回予約率）だけ、0 の棒と
+          // 見分けがつくよう棒を描かずに、その位置の下端に印（「—」）を置き、触れると理由
+          // （opts.nullTips[項目]）を出す。渡さないグラフ（稼働率など）は従来どおり（高さ0の棒）。
+          if (opts.nullLabel && s.values[gi] == null) {
+            var mark = svgEl('text', { x: x + bw / 2, y: padT + plotH - 6, 'text-anchor': 'middle', fill: ink.muted(), 'font-size': AXIS_FONT, 'class': 'kate-nlabel' });
+            mark.textContent = opts.nullLabel; svg.appendChild(mark);
+            var nullTip = (opts.nullTips && opts.nullTips[gi]) || opts.nullLabel;
+            // 触れる範囲は印のまわりだけ（baseTap）。指でなぞったとき（enableDragReveal）も出る
+            var hit = baseTap(x + bw / 2);
+            hit.__showTip = function (clientX) {
+              var box = svg.getBoundingClientRect();
+              showTip('<div class="kate-tip-title">' + esc(glabel) + '</div><div class="kate-tip-row"><span>' + esc(s.name) + '</span><b>' + esc(nullTip) + '</b></div>', clientX, box.top + padT + plotH - 20);
+            };
+            hit.__clearHi = function () {};
+            hit.addEventListener('mouseenter', function (ev) { hit.__showTip(ev.clientX); });
+            hit.addEventListener('mousemove', function (ev) { hit.__showTip(ev.clientX); });
+            hit.addEventListener('mouseleave', function () { hideTip(); });
+            return;
+          }
           var v = Math.max(0, s.values[gi]);
-          var x = cx - innerW / 2 + si * (bw + GAP), y1 = yat(v), rectH = padT + plotH - y1;
+          var y1 = yat(v), rectH = padT + plotH - y1;
           var rect = svgEl('rect', { x: x, y: padT + plotH, width: bw, height: 0, fill: s.color || seriesColor(si), rx: Math.min(5, bw / 2) });
           svg.appendChild(rect);
           animateAttr(rect, 'height', 0, rectH, 700, gi * 40 + si * 40);
           animateAttr(rect, 'y', padT + plotH, y1, 700, gi * 40 + si * 40);
           bindBarTip(rect, svg, w, glabel, s, si, v, opts);
-          if (showBarLabels && v > 0) labels.push({ x: x + bw / 2, y: y1 - 6, text: fmtLabel(v) });
+          // 0 の棒（高さ0）: opts.nullLabel を渡したグラフでは、隣に「—」（率なし）が並んでも値の無い項目と
+          // 取り違えないよう、数値（「0%」）を付け、下端の範囲で触れて（なぞって）ほかの棒と同じ吹き出しを出す
+          var zero = !!opts.nullLabel && s.values[gi] != null && v === 0;
+          if (zero) bindBarTip(baseTap(x + bw / 2), svg, w, glabel, s, si, v, opts);
+          if (showBarLabels && (v > 0 || zero)) labels.push({ x: x + bw / 2, y: y1 - 6, text: fmtLabel(v) });
         });
       }
     });
     thinAxisLabels(axisLabels, band);
     drawValueLabels(svg, labels, labelRoom, labelFont);
+    // 下端の印に触れる範囲は、数値の文字（0%）よりも上に重ねる（文字の上でも吹き出しが出るように）
+    taps.forEach(function (r) { svg.appendChild(r); });
     enableDragReveal(svg);
     // 見込み(opacity付き)の重畳シリーズは、実績シリーズと同色で凡例上は見分けが
     // つかず単なる重複行になるため、凡例には含めない（薄色である旨は help() 側で
