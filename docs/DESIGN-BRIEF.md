@@ -1,8 +1,8 @@
-# Atelier Éclat — アトリエ・エクラ
+# 以前のデザイン案「Atelier Éclat」（現在の画面では使っていません）
 
-### Single Source of Truth — Build-Ready Design Brief for the KATE Salon Dashboard
-
-This document is final and non-negotiable. Every conflict between the winning direction and the grafted ideas has been resolved below; where a graft fought the premium editorial core, the core wins and the reason is stated. Build to this exactly.
+> この資料は、以前に検討したデザイン案です。現在のダッシュボードはこの案ではなく、iPhone の「ヘルスケア」風のデザインで作られています（README の「iPhone の「ヘルスケア」風のデザイン」）。色・文字・余白などの定義は `assets/css/styles.css` が正です。
+>
+> この資料の配色（シャンパン・プラム・ローズゴールド）、書体（Fraunces・Playfair を自前で配信）、手動のライト／ダーク切り替え、画面の構成（概要・傾向）、製品名「Atelier Éclat」は、いまの画面とは違います。デザインを変えるときの根拠にはせず、参考資料として扱ってください。
 
 ---
 
