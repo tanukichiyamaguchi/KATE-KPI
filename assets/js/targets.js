@@ -21,12 +21,16 @@
  *  ・金額は数字だけで書く（1200000）。1,200,000 / ¥1,200,000 / 120万 も読めるが、
  *    120万 のような文字と数字を1つの列に混ぜない（同じ理由で少ない方が空で届く）。
  *  ・見出しに「（税込）」と書いた列は税込の金額として扱う（例「お店（税込）」）。
+ *  ・お店の目標の列は「お店」「店舗」「全体」などの列か、「目標」と書いた見出し（「売上目標」
+ *    「目標」「目標金額」「売上（目標）」）。「売上」「金額」「売上（実績）」「売上（前年）」
+ *    「目標（参考）」のような見出しは、実績・参考の列のことが多いので使わない（unknown）。
  *  ・スタッフの列名はダッシュボードのスタッフ名（予約データのスタッフ名）と同じにする。
  *    名前のあとに「さん」「の」「売上」「目標」「金額」（この順）や括弧書きの注記を付けて
  *    もよい（「あやのさん」「しの目標」「aoi（税抜）」）。名前そのものは削らずに照合する
  *    ので、「あやの」「momo(指名)」のような名前もそのまま書けばよい。
- *  ・「お店」と「合計」（「お店合計」）の列が両方あれば「お店」を使い、「合計」は確認用の
- *    列とみなして使わない（ignored で知らせる）。「合計」しか無ければそれをお店の目標にする。
+ *  ・「お店」（または「売上目標」など）と「合計」（「お店合計」）の列が両方あれば「お店」の方を
+ *    使い、「合計」は確認用の列とみなして使わない（ignored で知らせる）。「合計」しか無ければ
+ *    それをお店の目標にする。
  *  ・同じ相手（お店・同じスタッフ）の列が複数あるときは左の列を使い、後ろの列で
  *    上書きしない。税区分をそろえて ¥1 より大きく違う行は conflicts で知らせる。
  *  ・「データ更新日時」など、ここで使わない列は無視する。
@@ -43,7 +47,8 @@
  * parse() の結果（ok: true のとき。従来の months / defaults / rowsRead / columns /
  * unknown に加えて）。row は見出しの行を1行目として数えたシートの行番号。見出し（label）は
  * columns・unknown と同じく全角・半角をそろえた形（「お店（税込）」→「お店(税込)」）
- *   ignored   : ['合計']                「お店」の列があるので使わなかった「合計」系の列
+ *   ignored   : ['合計']                「お店」などのお店の列があるので使わなかった「合計」系の列
+ *   ignoredFor: 'お店'                  ignored があるとき、代わりに使ったお店の列の見出し（無ければ null）
  *   conflicts : [{ row: 2, key: 'store', labels: ['お店', 'お店(税込)'] }]
  *               同じ相手の列どうしで金額が食い違った行（key は 'store' かスタッフ名、
  *               labels は使った列の見出し・食い違った列の見出しの順）
@@ -171,8 +176,12 @@
     var core = raw.replace(NOTE_RE, '').replace(TAX_WORD_RE, '');   // （税抜）などの注記を除く
     var base = core.replace(/(の)?(売上)?(目標)?(金額)?$/g, '').replace(/さん$/, '');
     if (!base) {
-      // 「売上目標」「目標」「目標金額」だけの見出しは、誰の列とも書いていないのでお店の目標の列とみなす
-      if (/^(売上)?(目標)?(金額)?$/.test(core) && core) return { key: 'store', name: 'お店', taxIncl: taxIncl, label: norm(label) };
+      // 「目標」と書いた見出し（「売上目標」「目標」「目標金額」「売上目標金額」「売上（目標）」）だけを、
+      // 誰の列とも書いていないお店の目標の列とみなす。除くのは税の注記（（税込）など）だけ。
+      // 「売上」「金額」「売上（実績）」「売上（前年）」「目標（参考）」などは実績・参考の列のことが
+      // 多いので、お店の目標にしない（使わない列として知らせる）。
+      var tgt = raw.replace(TAX_NOTE_RE, '').replace(/[（(]目標[）)]/g, '目標').replace(TAX_WORD_RE, '');
+      if (/^(売上)?目標(金額)?$/.test(tgt)) return { key: 'store', name: 'お店', taxIncl: taxIncl, label: norm(label) };
       return core ? { key: 'unknown', name: core, taxIncl: taxIncl, label: norm(label) } : null;
     }
     if (STORE_RE.test(base)) return { key: 'store', name: 'お店', taxIncl: taxIncl, label: norm(label) };
@@ -242,7 +251,8 @@
       cols.push({ idx: i, key: k.key, name: k.name, taxIncl: k.taxIncl, label: k.label, sum: !!k.sum });
     });
     // 「お店」などはっきりしたお店の列があれば、「合計」「お店合計」の列は使わない
-    if (cols.some(function (col) { return col.key === 'store' && !col.sum; })) {
+    var mainStore = cols.filter(function (col) { return col.key === 'store' && !col.sum; })[0];
+    if (mainStore) {
       cols = cols.filter(function (col) { if (col.sum) { ignored.push(col.label); return false; } return true; });
     }
     if (!cols.length) return { ok: false, reason: 'no-columns', unknown: unknown };
@@ -266,7 +276,8 @@
     return {
       ok: true, months: months, defaults: defaults, rowsRead: rowsRead,
       columns: cols.map(function (col) { return { key: col.key, name: col.name, taxIncl: col.taxIncl, label: col.label }; }),
-      unknown: unknown, ignored: ignored, conflicts: conflicts, skipped: skipped
+      unknown: unknown, ignored: ignored, ignoredFor: ignored.length ? mainStore.label : null,
+      conflicts: conflicts, skipped: skipped
     };
   }
 

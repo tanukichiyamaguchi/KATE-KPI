@@ -3,8 +3,9 @@
  * 該当月の取り出しと税込／税抜の換算を、手で計算した期待値で検証する。
  * あわせて、スタッフ名の照合（「の」で終わる名前・括弧つきの名前・前が同じ名前）、
  * 月を読めない行の報告（skipped・gviz が「毎月」を空で返す形）、お店の列の優先と
- * 同じ相手の列の食い違い（ignored・conflicts）、予約データ・会計明細の見分け
- * （ingest.js と同じ判定・ingest.js が無いときも同じ）を確かめる。
+ * 同じ相手の列の食い違い（ignored・ignoredFor・conflicts）、お店の目標として読む見出し
+ * （「目標」と書いたものだけ。「売上」「売上（実績）」「売上（前年）」などは使わない）、
+ * 予約データ・会計明細の見分け（ingest.js と同じ判定・ingest.js が無いときも同じ）を確かめる。
  * Run: node tests/targets.test.js */
 'use strict';
 const path = require('path');
@@ -111,12 +112,13 @@ h('■ 該当月の取り出しと税込／税抜の換算');
   check('解析できなかった表 → null', T.pick({ ok: false }, '2026-11', 'store', 0.1), null);
 }
 
-// 見出し1つだけの表を解析し、その列の判定を短い文字で返す（'staff:あやの' / 'staff:あやの（税込）' / 'store' / 'unknown'）
+// 見出し1つだけの表を解析し、その列の判定を短い文字で返す
+// （'staff:あやの' / 'staff:あやの（税込）' / 'store' / 'store（税込）' / 'unknown'）。税込の記録はお店の列でも示す
 function kindOf(label, staff) {
   const p = T.parse('月,' + label + '\n2026/11,100000', staff);
   if (!p.ok) return p.reason === 'no-columns' && p.unknown.length ? 'unknown' : p.reason;
   const c = p.columns[0];
-  return c.key === 'store' ? 'store' : c.key + ':' + c.name + (c.taxIncl ? '（税込）' : '');
+  return (c.key === 'store' ? 'store' : c.key + ':' + c.name) + (c.taxIncl ? '（税込）' : '');
 }
 // 税抜表示での目標額（無ければ null）
 function amountOf(p, ym, who) { const g = T.pick(p, ym, who, 0.1); return g ? g.amount : null; }
@@ -161,8 +163,42 @@ h('■ 「売上目標」「目標」だけの見出しはお店の列（黙っ�
   const p = T.parse('月,' + lab + ',momo,aoi\n2026/11,1200000,700000,500000', STAFF);
   check('「' + lab + '」→ お店の目標 1,200,000', [amountOf(p, '2026-11', 'store'), p.unknown], [1200000, []]);
 });
-check('「売上目標（税込）」→ お店の目標（税込として記録）', kindOf('売上目標（税込）', STAFF), 'store');
+check('「売上目標（税込）」→ お店の目標（税込として記録）', kindOf('売上目標（税込）', STAFF), 'store（税込）');
+{
+  // 税込の列の 1,320,000 は、税抜表示では ÷1.1 で 1,200,000、税込表示ではそのまま 1,320,000
+  const p = T.parse('月,売上目標（税込）,momo,aoi\n2026/11,1320000,700000,500000', STAFF);
+  check('「売上目標（税込）」1,320,000 → 税抜表示 1,200,000・税込表示 1,320,000',
+    [amountOf(p, '2026-11', 'store'), T.pick(p, '2026-11', 'store', 0).amount, p.unknown], [1200000, 1320000, []]);
+}
 check('「の」だけの見出しは使わない列として知らせる', T.parse('月,お店,の\n2026/11,1200000,1', STAFF).unknown, ['の']);
+['売上（目標）', '売上目標金額'].forEach(function (lab) {
+  const p = T.parse('月,' + lab + ',momo,aoi\n2026/11,1200000,700000,500000', STAFF);
+  check('「' + lab + '」（「目標」と書いた見出し）→ お店の目標 1,200,000', [amountOf(p, '2026-11', 'store'), p.unknown], [1200000, []]);
+});
+
+h('■ 「目標」と書いていない見出し（売上・金額・実績・前年・参考）はお店の目標にしない');
+// 実績や前年の売上を参考に並べた列を、お店の目標と取り違えない。使わない列（unknown）として知らせる
+// （見出しは全角・半角をそろえた形で記録する：「売上（実績）」→「売上(実績)」）
+[['売上', '売上'], ['金額', '金額'], ['売上金額', '売上金額'], ['売上（実績）', '売上(実績)'], ['売上（前年）', '売上(前年)'],
+  ['目標（前年）', '目標(前年)'], ['目標（参考）', '目標(参考)']].forEach(function (x) {
+  const p = T.parse('月,' + x[0] + ',momo,aoi\n2026/11,1200000,700000,500000', STAFF);
+  check('「' + x[0] + '」→ お店の目標なし・使わない列として知らせる', [amountOf(p, '2026-11', 'store'), p.unknown], [null, [x[1]]]);
+});
+{
+  // 実績（98,000）を目標（1,200,000）の左に並べた表 → お店の目標は「目標」の列。2つの列の食い違いとしても扱わない
+  const p = T.parse('月,売上,目標,momo,aoi\n2026/11,98000,1200000,700000,500000', STAFF);
+  check('「売上」「目標」の順 → お店の目標は「目標」の 1,200,000・食い違いなし', [amountOf(p, '2026-11', 'store'), p.conflicts, p.unknown], [1200000, [], ['売上']]);
+  // 前年の売上（980,000）を「お店」の左に並べた表 → 「お店」の 1,200,000
+  const q = T.parse('月,売上（前年）,お店,momo,aoi\n2026/11,980000,1200000,700000,500000', STAFF);
+  check('「売上（前年）」「お店」の順 → お店の目標は「お店」の 1,200,000・食い違いなし', [amountOf(q, '2026-11', 'store'), q.conflicts, q.unknown], [1200000, [], ['売上(前年)']]);
+}
+// 「目標」タブが無く、gviz が1枚目の月次の集計表（年月・売上・客数）を返したとき → 目標の表として使わない
+check('1枚目の集計表（年月,売上,客数）→ no-columns', T.parse('年月,売上,客数\n2026/11,125410,16', STAFF).reason, 'no-columns');
+{
+  // 「売上目標」と「合計」→ 「合計」は使わず、代わりに使った列は「売上目標」（データタブの注記に使う）
+  const p = T.parse('月,売上目標,momo,aoi,合計\n2026/11,1200000,700000,500000,1200000', STAFF);
+  check('「売上目標」と「合計」→ 「合計」は使わない・使ったお店の列は「売上目標」', [p.ignored, p.ignoredFor, amountOf(p, '2026-11', 'store')], [['合計'], '売上目標', 1200000]);
+}
 
 h('■ 月を読めない行は使わずに知らせる（skipped・行番号は見出しを1行目として数える）');
 {
@@ -199,6 +235,7 @@ h('■ お店の列が複数あるとき（ignored）');
   const p = T.parse(['月,お店,momo,aoi,合計', '2026/11,1500000,700000,500000,1200000'].join('\n'), STAFF);
   check('「お店」と「合計」→ お店の目標は「お店」の列', amountOf(p, '2026-11', 'store'), 1500000);
   check('「合計」は使わなかった列として記録', p.ignored, ['合計']);
+  check('代わりに使ったお店の列は「お店」（ignoredFor）', p.ignoredFor, 'お店');
   check('使った列に「合計」は入らない', p.columns.map(function (c) { return c.label; }), ['お店', 'momo', 'aoi']);
   check('確認用の列なので食い違いとしては数えない・スタッフ名と一致しない列でもない', [p.conflicts, p.unknown], [[], []]);
   const q = T.parse(['月,合計,お店,momo,aoi', '2026/11,1200000,1500000,700000,500000'].join('\n'), STAFF);
@@ -207,8 +244,10 @@ h('■ お店の列が複数あるとき（ignored）');
   const r = T.parse(['月,合計,momo', '2026/11,1200000,700000'].join('\n'), STAFF);
   check('「合計」しか無ければ、それをお店の目標にする', amountOf(r, '2026-11', 'store'), 1200000);
   check('そのときは ignored は空', r.ignored, []);
+  check('そのときは ignoredFor も無し（null）', r.ignoredFor, null);
   const s = T.parse(['月,お店合計（税込）,店舗', '2026/11,1320000,1200000'].join('\n'), STAFF);
   check('「お店合計（税込）」も、はっきりしたお店の列（店舗）があれば使わない', [s.ignored, amountOf(s, '2026-11', 'store')], [['お店合計(税込)'], 1200000]);
+  check('代わりに使ったお店の列は「店舗」（ignoredFor）', s.ignoredFor, '店舗');
 }
 
 h('■ 同じ相手の列が複数あるとき（左の列を使い、食い違いは conflicts）');

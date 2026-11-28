@@ -1910,13 +1910,30 @@
       // 読めていないあいだは「読み込み中」ではないので、そう書かない。
       var srcSlot = state.sheetUrl ? 'yoyaku' : 'kaikei';
       if (state.sheetErrors && state.sheetErrors[srcSlot]) return warn(slotMeta(srcSlot).label + 'を読み込めなかったため、「目標」タブもまだ読み込んでいません（上の警告をご確認ください。' + slotMeta(srcSlot).label + 'を読み込めると、続けて自動で読み込みます）。');
-      return '「目標」タブを読み込み中…';
+      // 「読み込み中」は、目標を読むファイルのデータ本体を実際に取得しているあいだだけ。
+      // ファイルを入れ直した・連携を解除したあとなど、何も読み込んでいないときは書かない。
+      if (linkPending[srcSlot] > 0) return '「目標」タブを読み込み中…';
+      return '「目標」タブはまだ読み込んでいません（連携中の' + slotMeta(srcSlot).label + 'をスプレッドシートから読み込めたときに、続けて読み込みます）。';
     }
     if (t.status === 'loading') return '「目標」タブを読み込み中…';
     if (t.status === 'unsupported') return warn('連携URLが「ウェブに公開」形式のため、「目標」タブを指定して読めません。通常の編集URL（<code>/spreadsheets/d/…/edit</code>）で連携すると読めるようになります。');
     // 目標は、同じファイルのデータ本体を読めた後にだけ読む。共有設定は合っているので、
     // sheets.js の「共有設定をご確認ください」などの案内はここでは出さない（原因だけ短く）。
-    if (t.status === 'error') return warn('「目標」タブを読み込めませんでした（' + esc(targetsErrCause(t.message)) + '）。同じファイルの' + slotMeta(state.sheetUrl ? 'yoyaku' : 'kaikei').label + 'は読めているため、一時的な問題のことがあります。次の自動更新か「今すぐ更新」で、もう一度読み込みます。');
+    if (t.status === 'error') {
+      var cause = esc(targetsErrCause(t.message));
+      var linkSlot = state.sheetUrl ? 'yoyaku' : 'kaikei';   // 目標を読むファイルを読み込むスロット
+      // そのあとの読み直しでデータ本体も読めなかった（目標はデータを読めたときにだけ読み直す）
+      if (state.sheetErrors && state.sheetErrors[linkSlot]) {
+        var ll = slotMeta(linkSlot).label;
+        return warn('「目標」タブを読み込めませんでした（' + cause + '）。' + ll + 'も読み込めていません（上の警告をご確認ください。' + ll + 'を読み込めると、続けて「目標」タブも読み込みます）。');
+      }
+      // 同じファイルから実際に読めた形式（予約データ用のURLが会計明細を返したときは会計明細）
+      var readSlot = ['yoyaku', 'kaikei'].filter(function (sl) { var s = state.sources[sl]; return s && s.diag && s.diag.url === link; })[0];
+      // いま表示中のデータがそのファイルから読んだものではない（読めなかったあとにファイルを
+      // 入れ直したなど）ときは、読めているとは書かない
+      if (!readSlot) return warn('「目標」タブを読み込めませんでした（' + cause + '）。連携中の' + slotMeta(linkSlot).label + 'をスプレッドシートから読み込めたときに、続けて「目標」タブも読み込みます。');
+      return warn('「目標」タブを読み込めませんでした（' + cause + '）。同じファイルの' + slotMeta(readSlot).label + 'は読めているため、一時的な問題のことがあります。次の自動更新か「今すぐ更新」で、もう一度読み込みます。');
+    }
     if (t.status === 'missing') {
       var why = {
         'wrong-sheet': '「目標」という名前のタブが見つかりません',
@@ -1938,7 +1955,8 @@
       if (blank.length) notes.push(warn('「月」の欄が空として届いた行があります（' + esc(blank.map(function (r) { return r + '行目'; }).join('・')) + '）。日付と「毎月」を同じ列に混ぜると、Googleの読み取りでは少ない方の書き方が空になります。「目標」タブ全体を選び、［表示形式］→［数字］→［書式なしテキスト］にしてから、月を入力し直してください。'));
       if (bad.length) notes.push(warn('月を読めない行があります（' + esc(bad.map(function (b) { return b.row + '行目「' + b.text + '」'; }).join('・')) + '）。「2026/07」のように年から書いてください。'));
       if (P.conflicts && P.conflicts.length) notes.push(warn('同じ相手の目標の列が2つあり、金額が違います（' + esc(P.conflicts.map(function (c) { return c.row + '行目：' + c.labels.join('・'); }).join('／')) + '）。左側の列の金額を使っています。'));
-      if (P.ignored && P.ignored.length) notes.push('「お店」の列があるため、「' + esc(P.ignored.join('」「')) + '」の列はお店の目標として使っていません。');
+      // 使ったお店の列（「お店」「売上目標」など）の名前で書く
+      if (P.ignored && P.ignored.length) notes.push('「' + esc(P.ignoredFor || 'お店') + '」の列があるため、「' + esc(P.ignored.join('」「')) + '」の列はお店の目標として使っていません。');
       if (P.unknown && P.unknown.length) notes.push(warn('スタッフ名と一致しない列は無視しました：' + esc(P.unknown.join('・'))));
       if (t.lastError) notes.push(warn('最新の「目標」タブを読み込めなかったため（' + esc(targetsErrCause(t.lastError)) + '）、' + esc(ymdhmJa(t.fetchedAt)) + 'に読み込んだ目標を表示しています。次の自動更新でもう一度読み込みます。'));
       // 目標の行が1つも読めなかったときは「読み込み済み」の緑にしない
@@ -2039,8 +2057,9 @@
         global.KATE.crypto.decrypt(pass, state.sharedBlob).then(function (obj) {
           passBtn.disabled = false;
           var linked = false;
-          if (obj && obj.yoyaku) { linked = true; state.sheetUrl = obj.yoyaku; try { localStorage.setItem('kate-sheet-url', obj.yoyaku); } catch (e) {} linkSheet(obj.yoyaku, 'yoyaku', { silent: true }); }
-          if (obj && obj.kaikei) { linked = true; state.sheetUrlKaikei = obj.kaikei; try { localStorage.setItem('kate-sheet-url-kaikei', obj.kaikei); } catch (e) {} linkSheet(obj.kaikei, 'kaikei', { silent: true }); }
+          // 連携先をすぐに合言葉のURLに替える（読み込み中だった前のURLの応答は linkSheet が捨てる）
+          if (obj && obj.yoyaku) { linked = true; state.sheetUrl = obj.yoyaku; linkSwitching.yoyaku = obj.yoyaku; try { localStorage.setItem('kate-sheet-url', obj.yoyaku); } catch (e) {} linkSheet(obj.yoyaku, 'yoyaku', { silent: true }); }
+          if (obj && obj.kaikei) { linked = true; state.sheetUrlKaikei = obj.kaikei; linkSwitching.kaikei = obj.kaikei; try { localStorage.setItem('kate-sheet-url-kaikei', obj.kaikei); } catch (e) {} linkSheet(obj.kaikei, 'kaikei', { silent: true }); }
           toast(linked ? '✓ 店舗データの読み込みを開始しました。この端末では次回から自動で表示されます' : '共有データにURLが含まれていません', linked ? 'ok' : 'err');
         }, function (err) {
           passBtn.disabled = false;
@@ -2123,7 +2142,13 @@
   function wireSlot(slot) {
     var sm = slotMeta(slot);
     var sheetInput = $('#' + sm.urlId), linkBtn = $('#' + sm.linkId), unlinkBtn = $('#' + sm.unlinkId);
-    if (linkBtn) linkBtn.addEventListener('click', function () { var u = (sheetInput.value || '').trim(); if (u) linkSheet(u, slot); else toast('スプレッドシートのURLを入力してください', 'err'); });
+    if (linkBtn) linkBtn.addEventListener('click', function () {
+      var u = (sheetInput.value || '').trim();
+      var held = slot === 'kaikei' ? state.sheetUrlKaikei : state.sheetUrl;
+      // 別のURLへ切り替えるときだけ、切り替え先を覚える（同じURLなら読み直し、空欄なら切り替えをやめる）
+      linkSwitching[slot] = u && u !== held ? u : null;
+      if (u) linkSheet(u, slot); else toast('スプレッドシートのURLを入力してください', 'err');
+    });
     if (sheetInput) sheetInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); if (linkBtn) linkBtn.click(); } });
     if (unlinkBtn) unlinkBtn.addEventListener('click', function () { unlinkSheet(slot); });
     var dz = $('#' + sm.dropId), input = $('#' + sm.fileId), pickBtn = $('#' + sm.pickId);
@@ -2195,12 +2220,29 @@
   function ymdNumJa(n) { var s = String(n); return +s.slice(0, 4) + '年' + (+s.slice(4, 6)) + '月' + (+s.slice(6, 8)) + '日'; }
   // 連携の世代。リセット・連携解除のたびに進める。読み込み中だった応答が後から届いても、
   // 世代が変わっていれば捨てる（解除したはずの連携が、遅れて届いた応答で復活しないように）。
+  // 解除・リセットの後に届いた応答の多くは下のURLの確認でも捨てるが、解除してから同じURLを
+  // 連携し直したときの、解除前の古い応答を見分けられるのは世代だけ。
   var linkGen = { yoyaku: 0, kaikei: 0 };
+  // 連携を別のURLに切り替えている途中（切り替え先の応答待ち）のURL。切り替え先が応答する
+  // までは state.sheetUrl は元のURLのままなので、届いた応答のURLが「いまの連携」でも
+  // 「切り替え先」でもなければ、もう使わない連携の応答として捨てる（読み込み中だった元の
+  // URLの応答が後から届いて、切り替えた連携を元に戻したり、失敗の警告を出したりしない）。
+  var linkSwitching = { yoyaku: null, kaikei: null };
+  // スロット別の、応答待ちのデータ本体の取得の数（「目標」タブの「読み込み中」の表示に使う）
+  var linkPending = { yoyaku: 0, kaikei: 0 };
   function linkSheet(url, slot, opts) {
     opts = opts || {};
     if (!url) return;
     var gen = linkGen[slot];
-    var stale = function () { return gen !== linkGen[slot]; };
+    var stale = function () {
+      if (gen !== linkGen[slot]) return true;
+      var held = slot === 'kaikei' ? state.sheetUrlKaikei : state.sheetUrl;
+      return url !== held && url !== linkSwitching[slot];
+    };
+    // 切り替え先のURLが応答した（成功・失敗とも）。失敗したときは連携は元のURLのまま
+    var settle = function () { if (linkSwitching[slot] === url) linkSwitching[slot] = null; };
+    linkPending[slot]++;
+    var done = function () { linkPending[slot]--; };
     if (!opts.silent) toast('スプレッドシートを読み込み中…');
     var usedKind = null;   // どの経路の内容を採用したか（export / gviz / pub）
     var triedKinds = [], fetched = false, routeErrors = [];
@@ -2295,6 +2337,7 @@
         }
       };
       if (format === 'kaikei') state.sheetUrlKaikei = url; else state.sheetUrl = url;
+      settle();
       try { localStorage.setItem(format === 'kaikei' ? 'kate-sheet-url-kaikei' : 'kate-sheet-url', url); } catch (e) {}
       state.dataLoadedAt = new Date();   // データを取得した日時を記録
       delete state.sheetErrors[format]; delete state.sheetErrors[slot];   // 復旧したので失敗表示を消す
@@ -2327,6 +2370,7 @@
       }
     }).catch(function (err) {
       if (stale()) return;
+      settle();   // 切り替え先を読めなかった → 連携は元のURLのまま
       console.warn('sheet load failed', err);
       // silent（起動時の自動読み込み）でも記録して画面に出す。黙って失敗すると
       // サンプルデータのまま表示され、実データだと誤認されるため。
@@ -2341,10 +2385,11 @@
       // 夜間の自動更新など、ユーザーの操作と無関係なタイミングでも起きる。
       // 入力途中の値（貼り付けたURL・入力中の合言葉）を巻き添えにしない。
       preserveInputs(renderAll);
-    });
+    }).then(done, function (e) { done(); throw e; });   // 上の処理（再描画・目標の読み込み開始）のあとで数を戻す
   }
   function unlinkSheet(slot) {
     linkGen[slot]++;   // 読み込み中だったこの連携の応答は使わない
+    linkSwitching[slot] = null;
     if (slot === 'kaikei') { state.sheetUrlKaikei = null; try { localStorage.removeItem('kate-sheet-url-kaikei'); } catch (e) {} }
     else { state.sheetUrl = null; try { localStorage.removeItem('kate-sheet-url'); } catch (e) {} }
     state.sources[slot] = null;
@@ -2375,6 +2420,7 @@
   }
   function resetAll() {
     linkGen.yoyaku++; linkGen.kaikei++;   // 読み込み中だった連携の応答は使わない
+    linkSwitching.yoyaku = null; linkSwitching.kaikei = null;
     state.sources = { yoyaku: null, kaikei: null };
     state.sheetUrl = null; state.sheetUrlKaikei = null;
     state.sheetErrors = {};   // 連携ごとクリアするので、失敗表示も残さない

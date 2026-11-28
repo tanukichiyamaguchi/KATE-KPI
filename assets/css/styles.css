@@ -751,8 +751,11 @@ details > summary.sum { cursor: pointer; font-size: 15px; color: var(--accent-in
 .footer b { color: var(--ink-secondary); font-weight: 600; }
 .footer .nowrap { white-space: nowrap; }   /* 「ダッシュボー／ド」と1文字だけ次の行に送らない */
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.status-line { display: inline-flex; align-items: flex-start; gap: 7px; font-size: 14px; font-weight: 500; line-height: 1.55; max-width: 100%; overflow-wrap: anywhere; }
-.status-line i { width: 8px; height: 8px; border-radius: 980px; margin-top: 7px; flex: none; }
+/* 状態の1行（色の点＋文）。文は <b>・<code> を含んでも1つの段落として折り返す（flex にすると
+   <b>・<code> と前後の文がそれぞれ別の列になり、狭い画面で1文字ずつ縦に並んでいた）。
+   点は1行目の高さの中央に置き、2行目以降は点の右（点の幅 8px＋間 7px）にそろえる。 */
+.status-line { display: inline-block; position: relative; padding-left: 15px; font-size: 14px; font-weight: 500; line-height: 1.55; max-width: 100%; overflow-wrap: anywhere; }
+.status-line > i:first-child { position: absolute; left: 0; top: 7px; width: 8px; height: 8px; border-radius: 980px; }
 
 /* 補足の灰色文字（どこでも使える） */
 .muted { color: var(--ink-muted); font-weight: 500; }
