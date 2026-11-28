@@ -785,7 +785,8 @@ details > summary.sum { cursor: pointer; font-size: 15px; color: var(--accent-in
  * 各ボタンが文字の幅を保ったまま、この行の中で横にスクロールする */
 .subnav.seg-scroll .segmented.full { min-width: max-content; }
 .subnav.seg-scroll .segmented.full button { flex: 1 0 auto; padding-left: 12px; padding-right: 12px; }
-/* スタッフ比較：4人以上は表を横にスクロールさせ、左の項目名の列を固定 */
+/* スタッフ比較：.many（4人以上のとき、または3人以下でも表が画面に入りきらないとき＝名前や金額が長い・
+ * 画面が狭いときに app.js の fitVs が付ける。2人でも付く）は表を横にスクロールさせ、左の項目名の列を固定 */
 .vs-table.many th:first-child, .vs-table.many td:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface-1); }
 @media (max-width: 680px) {
   .vs-table.many { table-layout: auto; width: auto; min-width: 100%; }

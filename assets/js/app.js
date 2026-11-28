@@ -1192,12 +1192,20 @@
     // 3人以下の比較表は画面幅に収める形（列を等分）だが、3人でも 320〜390px では金額が隣の列と
     // くっついたり切れたりする。実際に入りきらないときだけ横スクロールの形（.many）に切り替える。
     // 画面の幅・向きが変わったときも、グラフの描き直し（draw）と一緒に測り直す。
+    // 測るときは .many をいったん外すため、その間は横にほとんどスクロールできない形になり、ブラウザが表の
+    // 横スクロールの位置を先頭近くまで戻してしまう。外す前の位置を覚えておき、.many を付け直したら戻す。
+    // 表の幅が前回測ったときと同じ（高さだけのリサイズ・幅の変わらない resize・ライト／ダーク切り替えで
+    // 描き直したあと）なら、測り直さない。
+    var vsLastW = -1;
     var fitVs = function () {
       var w = document.getElementById('vsWrap'); if (!w || staff.length > 3) return;
       var t = w.querySelector('table'); if (!t) return;
+      if (w.clientWidth === vsLastW) return;
+      vsLastW = w.clientWidth;
+      var sl = w.scrollLeft;
       t.classList.remove('many');
       var over = t.scrollWidth > w.clientWidth + 1 || Array.prototype.some.call(t.querySelectorAll('th, td'), function (c) { return c.scrollWidth > c.clientWidth + 1; });
-      if (over) t.classList.add('many');
+      if (over) { t.classList.add('many'); if (sl) w.scrollLeft = sl; }
     };
     fitVs();
     draw('vsWrap', fitVs);
@@ -1224,7 +1232,9 @@
           { name: '3回目', color: tierColor(2), values: resData.v3 },
           { name: '4回目以上', color: tierColor(3), values: resData.v4 }
         ],
-        valueFmt: function (v) { return v + '件'; }, hideLegend: true, height: 250
+        valueFmt: function (v) { return v + '件'; }, hideLegend: true, height: 250,
+        // 棒の下にスタッフ名を出せない（幅が足りない・名前が重なる）ときに出す凡例。色は棒の下の目印と同じ
+        subLegend: staff.map(function (st) { return { label: st.name, color: staffColor(st.name) }; })
       });
     });
     draw('cStaffRev', function (el) { C.columns(el, { groups: months, series: staff.map(function (st) { return { name: st.name, color: staffColor(st.name), values: st.monthly.map(function (m) { return m.rev; }) }; }), valueFmt: function (v) { return yen(v); }, totalFmt: F.compact, yFmt: F.compact, height: 240 }); });

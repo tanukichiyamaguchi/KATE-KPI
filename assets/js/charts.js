@@ -208,7 +208,11 @@
   // ============================ LINE + AREA =================================
   // opts: { series:[{name,color?,values:[],dashed?}], xLabels:[], yFmt, valueFmt, height, yMax?, area? }
   // opts（追加分）:
-  //   xTicks: 目盛りに数値を出す x の位置（index の配列）。省略時は8点以下なら全部・それ以上は1つおき
+  //   xTicks: 目盛りに数値を出す x の位置（index の配列）。省略時は全部の点に名前を置き、点の間隔に
+  //           入りきらなければ棒グラフと同じく k 個おきに間引く（thinAxisLabels・最後の点は必ず残す）。
+  //           以前は「8点以下は全部・それ以上は1つおき＋最後」と決め打ちしていたため、偶数個の月では
+  //           最後の2つが隣り合って「7月8月」と重なり、25ヶ月では1つおきでも重なっていた。
+  //           xTicks を渡したとき（日ごとの累計グラフ）は渡した位置にだけ置き、間引かない。
   //   tipLabels: ツールチップの見出し（省略時は xLabels）
   //   refLines: [{ value, label, color }] 水平の参照線（目安・目標など）
   //   series[].dashed / .faded（先月などの参考線）/ .dots（各点の丸を描くか・既定 true）/ .width
@@ -228,13 +232,15 @@
 
     drawYAxis(svg, scale, padL, w, padR, yat, opts.yFmt);
     // x labels
-    var xTicks = opts.xTicks || xs.map(function (_, i) { return i; }).filter(function (i) { return n <= 8 || i % 2 === 0 || i === n - 1; });
+    var xTicks = opts.xTicks || xs.map(function (_, i) { return i; });
+    var xLabelNodes = [];
     xTicks.forEach(function (i) {
       if (i < 0 || i >= n) return;
       var anchor = n > 1 && i === 0 && opts.xTicks ? 'start' : (n > 1 && i === n - 1 && opts.xTicks ? 'end' : 'middle');
       var t = svgEl('text', { x: xat(i), y: h - 10, 'text-anchor': anchor, fill: ink.muted(), 'font-size': AXIS_FONT });
-      t.textContent = xs[i]; svg.appendChild(t);
+      t.textContent = xs[i]; svg.appendChild(t); xLabelNodes.push(t);
     });
+    if (!opts.xTicks && n > 1) thinAxisLabels(xLabelNodes, plotW / (n - 1));
     // 水平の参照線（目安・目標）。値は軸の範囲内に収める。
     (opts.refLines || []).forEach(function (rl) {
       var y = yat(Math.min(rl.value, maxV));
@@ -402,13 +408,20 @@
   // 横軸の項目名（月など）が帯の幅に入らないときは、k 個おきに残して間引く（最後の項目は
   // 必ず残す）。13ヶ月以上を狭い画面で並べると「10月11月12月」のように重なっていたため。
   // 棒そのものと、触れたときの説明（月の名前つき）はそのまま。
+  // 棒グラフ（columns・columnClusters の月）のほか、折れ線（lineArea の月）とヒートマップの列の見出し
+  // （9時〜20時）にも使う。band は隣どうしの項目名の中心の間隔。
+  // 間引く前の最後の項目名を svg の data-x-last に残す（間引いても最後が残ることを tests/ui-audit.js で確かめる）。
+  // 文字の幅（描いた文字を測る。測れないとき＝画面に出ていないときは、英数字 0.6・それ以外 1 文字ぶんで見積もる）
+  function textW(t) {
+    if (t.getComputedTextLength) { var wl = t.getComputedTextLength(); if (wl > 0) return wl; }
+    var fs = parseFloat(t.getAttribute('font-size')) || AXIS_FONT;
+    return String(t.textContent).split('').reduce(function (a, ch) { return a + (/[\x00-\x7f]/.test(ch) ? 0.6 : 1) * fs; }, 0);
+  }
   function thinAxisLabels(nodes, band) {
+    if (!nodes.length) return;
+    nodes[0].parentNode.setAttribute('data-x-last', nodes[nodes.length - 1].textContent);
     if (nodes.length < 2) return;
-    var widthOf = function (t) {
-      if (t.getComputedTextLength) { var wl = t.getComputedTextLength(); if (wl > 0) return wl; }
-      var fs = parseFloat(t.getAttribute('font-size')) || AXIS_FONT;
-      return String(t.textContent).split('').reduce(function (a, ch) { return a + (/[\x00-\x7f]/.test(ch) ? 0.6 : 1) * fs; }, 0);
-    };
+    var widthOf = textW;
     var widest = nodes.reduce(function (m, t) { return Math.max(m, widthOf(t)); }, 0);
     if (widest + 4 <= band) return;
     var k = Math.ceil((widest + 4) / band), last = nodes.length - 1;
@@ -534,10 +547,12 @@
   // cluster gets a single shared label instead of one label per bar. Keeps
   // related bars visually adjacent instead of spreading everything evenly
   // across the whole width (which reads as unrelated, disconnected columns).
-  // opts: { groups, clusterSize, subLabels?, subColors?,
+  // opts: { groups, clusterSize, subLabels?, subColors?, subLegend?,
   //         series:[{name,color,opacity?,values}] (flat, cluster-major then
   //         sub-index-minor, length = groups.length*clusterSize),
   //         yMax?, valueFmt?, yFmt?, height? }
+  // subLegend: [{ label, color }] 棒ごとの名前（subLabels）を棒の下に出さないとき（幅が足りない・名前が
+  //   重なる）に、代わりにグラフの下へ出す凡例（スタッフ名と、棒の下の色の目印と同じ色）。
   function columnClusters(container, opts) {
     var w = width(container), h = opts.height || 260;
     var groups = opts.groups, series = opts.series, clusterSize = opts.clusterSize || 1;
@@ -557,8 +572,9 @@
     var barW = Math.max(6, Math.min(22, (clusterBand * 0.72 - innerGap * (clusterSize - 1)) / clusterSize));
     // Per-bar text labels need real room to stay legible; below that, skip the
     // text and rely on the color tick (still readable at any width) plus the
-    // tooltip. Prevents adjacent labels merging into unreadable text on narrow
-    // (mobile) screens.
+    // tooltip and opts.subLegend under the chart. Prevents adjacent labels
+    // merging into unreadable text on narrow (mobile) screens. Wide enough bars
+    // are still measured below (long names can overlap even then).
     var showSubLabels = !!opts.subLabels && (clusterBand / clusterSize) >= 24;
     // 棒ごとの合計の数値: すべての棒に付けるか（入らなければグラフ全体で同じだけ小さくする）、
     // このグラフでは全部付けないかのどちらか。1本ずつ消すことはしない（drawValueLabels）。
@@ -567,7 +583,7 @@
     var fmtLabel = labelFmt(scale, opts.totalFmt || opts.valueFmt || fmtCompact);
     var labels = [];
     function colorFor(s, si, bi) { return (typeof s.color === 'function' ? s.color(bi) : s.color) || seriesColor(si); }
-    var clusterLabels = [];
+    var clusterLabels = [], subNodes = [];
     groups.forEach(function (glabel, ci) {
       var clusterCx = padL + clusterBand * ci + clusterBand / 2;
       var groupInnerW = barW * clusterSize + innerGap * (clusterSize - 1);
@@ -578,7 +594,7 @@
         var bx = clusterCx - groupInnerW / 2 + k * (barW + innerGap);
         if (showSubLabels) {
           var slab = svgEl('text', { x: bx + barW / 2, y: h - 10, 'text-anchor': 'middle', fill: ink.muted(), 'font-size': 10.5 });
-          slab.textContent = opts.subLabels[bi]; svg.appendChild(slab);
+          slab.textContent = opts.subLabels[bi]; svg.appendChild(slab); subNodes.push(slab);
         }
         if (opts.subColors) {
           svg.appendChild(svgEl('rect', { x: bx, y: padT + plotH + 3, width: barW, height: 2.5, rx: 1.25, fill: opts.subColors[bi] }));
@@ -600,10 +616,23 @@
         if (showTotals && acc > 0) labels.push({ x: bx + barW / 2, y: yat(acc) - 6, text: fmtLabel(acc) });
       }
     });
+    // 棒ごとの名前は、隣どうしの名前が重ならない（間に 2px 以上空く）ときだけ全部出す。1組でも重なるなら
+    // 全部消して（一部だけ残すことはしない）月の見出しをふだんの高さに戻し、名前は下の凡例（subLegend）で示す。
+    // 以前は棒の幅（24px 以上）だけで決めていたため、6人を 1280px で並べると「山本あやのKobayashi」のように
+    // 名前どうしが重なっていた。
+    var subOverlap = subNodes.some(function (t, i) {
+      return i > 0 && (textW(subNodes[i - 1]) + textW(t)) / 2 + 2 > (+t.getAttribute('x')) - (+subNodes[i - 1].getAttribute('x'));
+    });
+    if (subOverlap) {
+      subNodes.forEach(function (t) { svg.removeChild(t); });
+      subNodes = [];
+      clusterLabels.forEach(function (t) { t.setAttribute('y', h - 12); });
+    }
     thinAxisLabels(clusterLabels, clusterBand);
     drawValueLabels(svg, labels, barW + innerGap, 10.5);
     enableDragReveal(svg);
     if (!opts.hideLegend && series.length >= 2) legend(container, series.map(function (s, si) { return { label: s.name, color: (typeof s.color === 'function' ? s.color(0) : s.color) || seriesColor(si) }; }));
+    if (opts.subLegend && opts.subLegend.length && !subNodes.length) legend(container, opts.subLegend);
   }
 
   function bindBarTip(rect, svg, w, glabel, s, si, v, opts, color) {
@@ -808,7 +837,11 @@
     // ライトは白・ダークは黒」と決め打ちしていたため、ライトの中くらいの青に白い数字（約2.9:1）が
     // 乗っていた。色が読めないときだけ、ふだんの文字色のまま。
     var baseRgb = parseColor(base), surfaceRgb = parseColor(ink.surface()), inkText = ink.primary();
-    opts.colLabels.forEach(function (cl, c) { var t = svgEl('text', { x: padL + c * cell + cell / 2, y: padT - 8, 'text-anchor': 'middle', fill: ink.muted(), 'font-size': cell < 30 ? 10.5 : AXIS_FONT }); t.textContent = cl; svg.appendChild(t); });
+    // 列の見出し（9時〜20時など）がマスの幅に入らないときは、月の横軸と同じく k 個おきに間引く（thinAxisLabels・
+    // 間隔はそろえ、最後の列は必ず残す。文字は小さくしない）。320px では「9時10時11時」と重なっていたため。
+    var colNodes = [];
+    opts.colLabels.forEach(function (cl, c) { var t = svgEl('text', { x: padL + c * cell + cell / 2, y: padT - 8, 'text-anchor': 'middle', fill: ink.muted(), 'font-size': cell < 30 ? 10.5 : AXIS_FONT }); t.textContent = cl; svg.appendChild(t); colNodes.push(t); });
+    thinAxisLabels(colNodes, cell);
     opts.rowLabels.forEach(function (rl, r) { var t = svgEl('text', { x: padL - 8, y: padT + r * cell + cell / 2 + 4, 'text-anchor': 'end', fill: ink.muted(), 'font-size': AXIS_FONT }); t.textContent = rl; svg.appendChild(t); });
     for (var r = 0; r < rows; r++) for (var c = 0; c < cols; c++) {
       (function (r, c) {

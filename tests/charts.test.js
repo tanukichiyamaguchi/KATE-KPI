@@ -9,8 +9,13 @@
  *     予約込みの薄い弧も同じ。アニメーションは見えない状態から始まり、同じ形で終わる。
  *  4. ヒートマップ: 数字の色は、マスの実際の色（色を不透明度で背景に重ねた色）に対して
  *     4.5:1 以上（styles.css のライト・ダーク、どの色相・どの背景でも）。
- * 文字の幅は「数字 0.62em・カンマ/小数点 0.3em・万/億 1em」の決まった値で測る（ブラウザの
- * フォントに依らない）。実際の画面での確認は ui-audit.js と手元の計測で行う。
+ *  5. 横軸の名前の間引き（14ヶ月の月・ヒートマップの時間）: 入りきらない幅では k 個おきに残し、
+ *     一番新しい月（最後の項目）は必ず残り、残った名前どうしは重ならない。入りきる幅では全部出す。
+ *     折れ線（lineArea）も棒グラフと同じ。日ごとの累計グラフの xTicks（渡した位置）はそのまま。
+ *  6. スタッフ別の予約数（かたまりの棒）の下のスタッフ名: 隣の名前と重なるなら全部出さず、
+ *     代わりに凡例（subLegend）を出す。重ならないなら全部出す（凡例なし）。
+ * 文字の幅は「数字・英字 0.62em・カンマ/小数点 0.3em・万/億・かな・漢字 1em」の決まった値で測る
+ * （ブラウザのフォントに依らない）。実際の画面での確認は ui-audit.js と手元の計測で行う。
  * Run: node tests/charts.test.js */
 'use strict';
 const fs = require('fs');
@@ -60,7 +65,9 @@ let tokens = THEMES.light;
 // 最小限の偽の DOM
 // ---------------------------------------------------------------------------
 const ADV = { ',': 0.3, '.': 0.3, '万': 1, '億': 1, '%': 0.85, '-': 0.4 };
-function textWidth(s, fontSize) { let w = 0; for (const ch of String(s)) w += (ADV[ch] != null ? ADV[ch] : 0.62); return w * fontSize; }
+// かな・漢字・全角の文字（「月」「時」、スタッフ名、全角スペース）は1文字ぶん（1em）。それ以外は 0.62em。
+function advance(ch) { return ADV[ch] != null ? ADV[ch] : (/[　-ヿ㐀-鿿＀-￯]/.test(ch) ? 1 : 0.62); }
+function textWidth(s, fontSize) { let w = 0; for (const ch of String(s)) w += advance(ch); return w * fontSize; }
 class Node {
   constructor(tag) {
     this.tagName = tag; this.attrs = {}; this.children = []; this.parentNode = null; this.style = {}; this.listeners = {}; this._text = ''; this.className = '';
@@ -444,6 +451,192 @@ const ALL = []; for (let r = 0; r < 7; r++) { const row = []; for (let c = 0; c 
     [[10, 86, 181, 1], [255, 255, 255, 1], [10, 86, 181, 1], [255, 0, 0, 0.5]]);
   check('読めない色は null（ふだんの文字色のまま描く）', P.parse('var(--x)') === null && P.parse('') === null);
   check('白と黒のコントラスト比は 21:1', Math.abs(P.contrast([255, 255, 255], [0, 0, 0]) - 21) < 1e-9);
+}
+
+// ===========================================================================
+h('■ 横軸の名前の間引き（14ヶ月の月・ヒートマップの時間）');
+// 2025年7月〜2026年8月の14ヶ月（ui-audit の「14ヶ月」の場面と同じ並び。7月・8月は2回ある）
+const M14 = ['7月', '8月', '9月', '10月', '11月', '12月', '1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月'];
+const HOURS12 = ['9時', '10時', '11時', '12時', '13時', '14時', '15時', '16時', '17時', '18時', '19時', '20時'];
+// 文字の左右の端（x・text-anchor と、見積もった幅から）
+function extentOf(t) {
+  const w = textWidth(t.textContent, parseFloat(t.getAttribute('font-size'))), x = +t.getAttribute('x'), a = t.getAttribute('text-anchor');
+  return a === 'start' ? [x, x + w] : (a === 'end' ? [x - w, x] : [x - w / 2, x + w / 2]);
+}
+function byX(a, b) { return +a.getAttribute('x') - +b.getAttribute('x'); }
+// 横軸の名前（labels のどれかと同じ文字。棒の上の数値は除く）を左から順に
+function axisNodes(svg, labels) {
+  return find(svg, function (n) { return n.tagName === 'text' && labels.indexOf(n.textContent) >= 0 && !n.classList.contains('kate-vlabel'); }).sort(byX);
+}
+// 隣どうしで 0.5px を超えて重なる組
+function overlapPairs(nodes) {
+  const out = [];
+  for (let i = 1; i < nodes.length; i++) {
+    const a = extentOf(nodes[i - 1]), b = extentOf(nodes[i]);
+    if (a[1] - b[0] > 0.5) out.push(nodes[i - 1].textContent + '|' + nodes[i].textContent + ' ' + (a[1] - b[0]).toFixed(1) + 'px');
+  }
+  return out;
+}
+// 同じ14ヶ月を折れ線・積み上げの棒・かたまりの棒に描き、残った名前が何番目の項目か（x の位置から）を返す。
+// 左の余白は 40px に固定（padL）。右の余白は charts.js の既定（折れ線 18px・棒 14px）。
+function drawAxis(kind, w, labels) {
+  const n = labels.length, b = box(w);
+  let first, step;
+  if (kind === 'line') {
+    C.lineArea(b, { xLabels: labels, area: false, padL: 40, height: 230, valueFmt: yen,
+      series: [{ name: '客単価', values: labels.map(function (_, i) { return 5000 + i * 100; }) }] });
+    step = (w - 40 - 18) / (n - 1); first = 40;
+  } else if (kind === 'columns') {
+    C.columns(b, { groups: labels, stacked: true, padL: 40, height: 260, valueFmt: yen, totalFmt: C.fmt.compact, yFmt: C.fmt.compact,
+      series: [{ name: '実績', values: labels.map(function () { return 900000; }) }, { name: '予約', values: labels.map(function (_, i) { return i === n - 1 ? 300000 : 0; }) }] });
+    step = (w - 40 - 14) / n; first = 40 + step / 2;
+  } else {
+    C.columnClusters(b, { groups: labels, clusterSize: 2, padL: 40, height: 250, hideLegend: true, valueFmt: function (v) { return v + '件'; },
+      series: [{ name: '新規', color: '#000', values: labels.map(function () { return [10, 12]; }).reduce(function (a, x) { return a.concat(x); }, []) }] });
+    step = (w - 40 - 14) / n; first = 40 + step / 2;
+  }
+  const svg = b.children[0], nodes = axisNodes(svg, labels);
+  const idx = nodes.map(function (t) { return Math.round((+t.getAttribute('x') - first) / step); });
+  const onGrid = nodes.every(function (t, j) { return Math.abs(+t.getAttribute('x') - (first + step * idx[j])) < 1e-6; });
+  return { svg: svg, nodes: nodes, idx: idx, onGrid: onGrid, step: step };
+}
+// どの幅でも成り立つこと（間引き）。破ったら理由を返す。widest は一番長い名前の見積もりの幅。
+function thinProblem(r, n, widest, lastLabel) {
+  const idx = r.idx;
+  if (!r.onGrid) return '名前の位置が項目の位置からずれている';
+  if (!idx.length || idx[idx.length - 1] !== n - 1) return '最後の項目（' + lastLabel + '）の名前が無い（' + r.nodes.map(function (t) { return t.textContent; }).join(' ') + '）';
+  const k = idx.length > 1 ? idx[1] - idx[0] : n;
+  for (let j = 1; j < idx.length; j++) if (idx[j] - idx[j - 1] !== k) return '間隔がそろっていない（' + idx.join(',') + '）';
+  if (idx[0] - k >= 0) return '左にもう1つ置けるのに消している（' + idx.join(',') + '）';
+  const ov = overlapPairs(r.nodes);
+  if (ov.length) return '名前が重なる: ' + ov.join(' / ');
+  if (widest + 4 <= r.step && idx.length !== n) return '全部入るのに間引いている（' + idx.length + '/' + n + '）';
+  if (r.svg.getAttribute('data-x-last') !== lastLabel) return 'data-x-last が ' + r.svg.getAttribute('data-x-last');
+  return null;
+}
+// 手で求めた例（幅 300px）: 「10月」は数字2つ（0.62em × 2）＋「月」（1em）= 2.24em × 12px = 26.9px で一番長い。
+//   折れ線: 点の間隔 = (300 − 40 − 18) ÷ 13 = 18.6px。26.9 + 4 = 30.9 > 18.6 なので k = ceil(30.9 ÷ 18.6) = 2。
+//   棒・かたまり: 帯の幅 = (300 − 40 − 14) ÷ 14 = 17.6px。k = ceil(30.9 ÷ 17.6) = 2。
+//   最後（13番目の 8月）から2つおき: 13・11・9・7・5・3・1番目 → 8月 10月 12月 2月 4月 6月 8月。
+//   （以前の折れ線の「1つおき＋最後」は 12番目の 7月と 13番目の 8月が 18.6px の間隔で隣り合い、
+//     19.4px の名前どうしが重なっていた）
+const THIN300 = ['8月', '10月', '12月', '2月', '4月', '6月', '8月'];
+[['line', '折れ線（lineArea）'], ['columns', '積み上げの棒（columns）'], ['clusters', 'かたまりの棒（columnClusters）']].forEach(function (kc) {
+  const r = drawAxis(kc[0], 300, M14);
+  eq(kc[1] + ' 300px・14ヶ月: 最後の8月から2つおきに残す', r.nodes.map(function (t) { return t.textContent; }), THIN300);
+  const wide = drawAxis(kc[0], 1000, M14);
+  // 幅 1000px: 折れ線 (1000 − 58) ÷ 13 = 72.5px、棒 (1000 − 54) ÷ 14 = 67.6px の間隔に 26.9 + 4 = 30.9px が入る → 14個すべて
+  eq(kc[1] + ' 1000px・14ヶ月: 入りきるので14個すべて', wide.nodes.map(function (t) { return t.textContent; }), M14);
+  let problem = null; const counts = {};
+  for (let w = 240; w <= 1400 && !problem; w += 10) {
+    const rr = drawAxis(kc[0], w, M14);
+    problem = thinProblem(rr, M14.length, textWidth('10月', 12), '8月');
+    if (problem) problem = '@' + w + 'px: ' + problem;
+    counts[rr.nodes.length] = 1;
+  }
+  check('  同じ14ヶ月を 240〜1400px で: 最後の8月は必ず残り、間隔はそろい、名前は重ならず、入る幅では全部出す（残る数 ' + Object.keys(counts).sort(function (a, b) { return a - b; }).join('・') + '）',
+    !problem && Object.keys(counts).length >= 3, problem || JSON.stringify(Object.keys(counts)));
+});
+{
+  // 日ごとの累計グラフ（xTicks を渡す）は間引かない: 31日を 260px に描いても 1日・10日・20日・31日の4つ
+  const b = box(260), days = [];
+  for (let d = 1; d <= 31; d++) days.push(d + '日');
+  C.lineArea(b, { xLabels: days, xTicks: [0, 9, 19, 30], area: false, height: 170, valueFmt: yen, yFmt: C.fmt.compact,
+    series: [{ name: '今月（実績）', values: days.map(function (_, i) { return i * 10000; }) }] });
+  const t = axisNodes(b.children[0], days);
+  eq('日ごとの累計（xTicks を渡したとき）は渡した位置にだけ置き、間引かない', t.map(function (x) { return x.textContent + ':' + x.getAttribute('text-anchor'); }), ['1日:start', '10日:middle', '20日:middle', '31日:end']);
+}
+// ヒートマップの列（9時〜20時）。マスの幅 cell = min(64, (幅 − 44) ÷ 12)、列 c の中心 = 40 + cell × (c + 0.5)
+function heatCols(w) {
+  tokens = THEMES.light;
+  const b = box(w), matrix = [];
+  for (let r = 0; r < 7; r++) matrix.push(HOURS12.map(function (_, c) { return (r + c) % 9; }));
+  C.heatmap(b, { matrix: matrix, rowLabels: ['月', '火', '水', '木', '金', '土', '日'], colLabels: HOURS12, hue: '#0a56b5', unit: '件' });
+  const svg = b.children[0], nodes = axisNodes(svg, HOURS12), cell = Math.min(64, (w - 44) / 12);
+  const idx = nodes.map(function (t) { return Math.round((+t.getAttribute('x') - 40 - cell / 2) / cell); });
+  const onGrid = nodes.every(function (t, j) { return Math.abs(+t.getAttribute('x') - (40 + cell * (idx[j] + 0.5))) < 1e-6; });
+  return { svg: svg, nodes: nodes, idx: idx, onGrid: onGrid, step: cell, font: cell < 30 ? 10.5 : 12 };
+}
+{
+  // 手で求めた例: 320px のスマホの「時間帯 × 曜日」は幅 256px（実測）。cell = (256 − 44) ÷ 12 = 17.7px（30px 未満なので
+  // 見出しは 10.5px）。「10時」〜「20時」= 2.24em × 10.5px = 23.5px、23.5 + 4 = 27.5 > 17.7 → k = ceil(27.5 ÷ 17.7) = 2。
+  // 最後（11番目の 20時）から2つおき: 11・9・7・5・3・1番目 → 10時 12時 14時 16時 18時 20時
+  // （以前は12個すべて出して「9時10時11時」と重なっていた）
+  const r = heatCols(256);
+  eq('ヒートマップ 256px（320px のスマホ）: 列の見出しは 20時から2つおき', r.nodes.map(function (t) { return t.textContent; }), ['10時', '12時', '14時', '16時', '18時', '20時']);
+  // 幅 400px: cell = (400 − 44) ÷ 12 = 29.7px、23.5 + 4 = 27.5 ≤ 29.7 → 12個すべて
+  eq('ヒートマップ 400px: 入りきるので12個すべて', heatCols(400).nodes.map(function (t) { return t.textContent; }), HOURS12);
+  let problem = null; const counts = {};
+  for (let w = 200; w <= 1400 && !problem; w += 10) {
+    const rr = heatCols(w);
+    problem = thinProblem(rr, 12, textWidth('10時', rr.font), '20時');
+    if (problem) problem = '@' + w + 'px: ' + problem;
+    counts[rr.nodes.length] = 1;
+  }
+  check('  ヒートマップを 200〜1400px で: 20時は必ず残り、間隔はそろい、見出しは重ならず、入る幅では全部出す（残る数 ' + Object.keys(counts).sort(function (a, b) { return a - b; }).join('・') + '）',
+    !problem && Object.keys(counts).length >= 2, problem || JSON.stringify(Object.keys(counts)));
+  tokens = THEMES.light;
+}
+
+// ===========================================================================
+h('■ スタッフ別の予約数（かたまりの棒）の下のスタッフ名');
+const MONTHS7B = ['2月', '3月', '4月', '5月', '6月', '7月', '8月'];
+const NAMES6 = ['aoi', '山本あやの', 'Kobayashi', '高橋ゆきの', 'momo', '佐藤　美咲'];
+// スタッフ別の予約数（app.js の cStaffRes と同じ形: 月ごとに人数ぶんの棒、棒の下に名前と色の目印、凡例は subLegend）
+function drawNames(w, names) {
+  const b = box(w), subLabels = [], subColors = [];
+  const color = function (i) { return ['#ff9500', '#5856d6', '#af52de', '#30b0c7', '#007aff', '#ff2d55'][i % 6]; };
+  MONTHS7B.forEach(function () { names.forEach(function (nm, i) { subLabels.push(nm); subColors.push(color(i)); }); });
+  C.columnClusters(b, { groups: MONTHS7B, clusterSize: names.length, subLabels: subLabels, subColors: subColors, padL: 40, height: 250, hideLegend: true,
+    subLegend: names.map(function (nm, i) { return { label: nm, color: color(i) }; }), valueFmt: function (v) { return v + '件'; },
+    series: [{ name: '新規', color: '#000', values: subLabels.map(function (_, i) { return 5 + (i % 7); }) }] });
+  const svg = b.children[0];
+  const nameNodes = find(svg, function (n) { return n.tagName === 'text' && names.indexOf(n.textContent) >= 0; }).sort(byX);
+  const legends = b.children.filter(function (c) { return c.className === 'kate-legend'; });
+  return { names: nameNodes, months: axisNodes(svg, MONTHS7B), bars: subLabels.length,
+    legend: legends.length === 1 ? legends[0].children.map(function (it) { return it.textContent; }) : (legends.length ? 'legends:' + legends.length : null) };
+}
+{
+  // 手で求めた例: 幅 1084px（1280px の画面の「月ごとの予約数」）・7ヶ月・6人。かたまりの幅 = (1084 − 40 − 14) ÷ 7 = 147.1px、
+  // 1本あたり 147.1 ÷ 6 = 24.5px（24px 以上なので、以前は名前を出していた）。棒の太さ = (147.1 × 0.72 − 4 × 5) ÷ 6 = 14.3px、
+  // 隣の名前の中心の間隔 = 14.3 + 4 = 18.3px。「aoi」= 0.62em × 3 × 10.5px = 19.5px と「山本あやの」= 1em × 5 × 10.5px = 52.5px は
+  // (19.5 + 52.5) ÷ 2 + 2 = 38.0px 要るので重なる → 名前は1つも出さず、凡例に6人（この並び）、月の名前はふだんの高さ（250 − 12 = 238）。
+  const r = drawNames(1084, NAMES6);
+  check('6人・1084px: 重なるので棒の下の名前は1つも出さない（以前は42個を重ねて出していた）', r.names.length === 0, r.names.length + '個: ' + overlapPairs(r.names).slice(0, 3).join(' / '));
+  eq('6人・1084px: 代わりに凡例で6人の名前を出す', r.legend, NAMES6);
+  eq('6人・1084px: 月の名前はふだんの高さ（y = 238）', r.months.map(function (t) { return t.getAttribute('y'); }), MONTHS7B.map(function () { return '238'; }));
+  // 幅 600px・2人: かたまりの幅 = (600 − 54) ÷ 7 = 78px、1本あたり 39px。棒の太さ = min(22, (78 × 0.72 − 4) ÷ 2 = 26.1) = 22px、
+  // 名前の中心の間隔 = 22 + 4 = 26px。「aoi」19.5px と「momo」= 0.62em × 4 × 10.5px = 26.0px は (19.5 + 26.0) ÷ 2 + 2 = 24.8px ≤ 26px
+  // （次のかたまりの aoi までは 78 − 26 = 52px）→ 名前14個をすべて出し、凡例なし、月の名前は名前の上（250 − 26 = 224）。
+  const r2 = drawNames(600, ['aoi', 'momo']);
+  eq('aoi・momo・600px: 重ならないので名前を14個すべて出す', r2.names.map(function (t) { return t.textContent; }), MONTHS7B.map(function () { return ['aoi', 'momo']; }).reduce(function (a, x) { return a.concat(x); }, []));
+  check('aoi・momo・600px: 名前は重ならず、凡例は出さない', overlapPairs(r2.names).length === 0 && r2.legend === null, JSON.stringify({ ov: overlapPairs(r2.names), legend: r2.legend }));
+  eq('aoi・momo・600px: 月の名前は名前の上（y = 224）', r2.months.map(function (t) { return t.getAttribute('y'); }), MONTHS7B.map(function () { return '224'; }));
+  // 幅 320px・2人: かたまりの幅 = (320 − 54) ÷ 7 = 38px、1本あたり 19px（24px 未満）→ 名前は出さず、凡例に aoi・momo
+  // （以前はスマホでは名前も凡例も無く、色の目印だけだった）
+  const r3 = drawNames(320, ['aoi', 'momo']);
+  check('aoi・momo・320px: 1本あたり 24px 未満なので名前は出さない', r3.names.length === 0, r3.names.length + '個');
+  eq('aoi・momo・320px: 代わりに凡例で aoi・momo', r3.legend, ['aoi', 'momo']);
+  [[NAMES6, '6人'], [['aoi', 'momo'], 'aoi・momo'], [['佐藤　美咲', '高橋ゆきの'], '佐藤　美咲・高橋ゆきの']].forEach(function (nc) {
+    let problem = null; const states = {};
+    for (let w = 300; w <= 1600 && !problem; w += 10) {
+      const rr = drawNames(w, nc[0]);
+      const ys = rr.months.map(function (t) { return t.getAttribute('y'); });
+      if (rr.names.length === rr.bars) {
+        states.names = 1;
+        const ov = overlapPairs(rr.names);
+        if (ov.length) problem = '名前が重なる: ' + ov.slice(0, 2).join(' / ');
+        else if (rr.legend !== null) problem = '名前を出しているのに凡例もある';
+        else if (ys.some(function (y) { return y !== '224'; })) problem = '月の名前の高さ ' + ys.join(',');
+      } else if (rr.names.length === 0) {
+        states.legend = 1;
+        if (JSON.stringify(rr.legend) !== JSON.stringify(nc[0])) problem = '凡例が ' + JSON.stringify(rr.legend);
+        else if (ys.some(function (y) { return y !== '238'; })) problem = '月の名前の高さ ' + ys.join(',');
+      } else problem = '一部の名前だけ（' + rr.names.length + '/' + rr.bars + '）';
+      if (problem) problem = '@' + w + 'px: ' + problem;
+    }
+    check('  ' + nc[1] + 'を 300〜1600px で: 名前を全部（重ならず・凡例なし）か、名前なし＋凡例のどちらか（' + Object.keys(states).join('・') + '）', !problem, problem);
+  });
 }
 
 console.log('\n\x1b[1mSUMMARY\x1b[0m  \x1b[32m' + pass + ' pass\x1b[0m · \x1b[31m' + fail + ' fail\x1b[0m');
