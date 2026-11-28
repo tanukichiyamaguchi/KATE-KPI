@@ -16,7 +16,9 @@
  *  2. :focus-visible のリング（と .field / .me-pick の focus-within、.sheet-input）の色が、
  *     カード・ページ・実際の周囲の背景に対して 3:1 以上で、半透明でなく、
  *     overflow で切り取られる行（顧客のグループ一覧・並べ替えの見出し・スタッフ選択の行）でも
- *     リングが欠けないこと。
+ *     リングが欠けないこと。顧客一覧の並べ替えの見出しは、リングを描くボタンの ::before
+ *     （見出しのマス全体に重ねた押せる範囲）の箱で6列すべてを測り、見出しのマスがいちばん
+ *     狭くなる 320px・340px でも（リングだけ）測る。
  *
  * テーマはアプリが prefers-color-scheme を見て <html data-theme> を付ける。ダークは
  * ブラウザの colorScheme を dark にして開き、data-theme="dark" とページ背景が黒に
@@ -50,6 +52,10 @@ const server = http.createServer(function (req, res) {
 
 const WIDTHS = [390, 1280];
 const SCHEMES = ['light', 'dark'];
+// 顧客一覧の並べ替えの見出し（data-k）。リングはこの6つすべてで測り、見出しが狭くなる
+// RING_ONLY_WIDTHS でもリングだけ測る
+const RFM_SORT_KEYS = ['name', 'R', 'F', 'M', 'seg', 'callback'];
+const RING_ONLY_WIDTHS = [320, 340];
 // 表示する画面（ビュー＋タブ内の切り替え）。順に操作するので、前の操作の状態を引き継ぐ。
 const STATES = [
   { name: '#home', view: 'home' },
@@ -243,14 +249,20 @@ function pageAudit(opts) {
   }
 
   if (opts.mode === 'ring') {
-    // フォーカスしてリングを測る。opts.target（フォーカスする要素）・opts.ringOn（リングを描く要素。既定は同じ）
+    // フォーカスしてリングを測る。opts.target（フォーカスする要素）・opts.ringOn（リングを描く要素。既定は同じ）・
+    // opts.pseudo（リングを描く疑似要素。顧客一覧の並べ替えの見出しは、マス全体に重ねたボタンの ::before に描く。
+    // 疑似要素にリングが無ければ、要素そのもののリングを測る）
     var t = document.querySelector(opts.target);
     if (!t || !t.getClientRects().length) return { missing: true };
     t.scrollIntoView({ block: 'center', inline: 'nearest' });
     t.focus();
     var ringEl = opts.ringOn ? t.closest(opts.ringOn) : t;
     var focusVisible = t.matches(':focus-visible');
-    var rcs = getComputedStyle(ringEl);
+    var rcs = getComputedStyle(ringEl), pseudo = null;
+    if (opts.pseudo) {
+      var pcs = getComputedStyle(ringEl, opts.pseudo);
+      if (pcs.content !== 'none' && pcs.position === 'absolute' && pcs.outlineStyle !== 'none') { rcs = pcs; pseudo = opts.pseudo; }
+    }
     var col = parseColor(rcs.outlineColor), w = parseFloat(rcs.outlineWidth) || 0, off = parseFloat(rcs.outlineOffset) || 0;
     var rootCs = getComputedStyle(document.documentElement);
     var card = parseColor(rootCs.getPropertyValue('--surface-1')), page = parseColor(rootCs.getPropertyValue('--page-bg'));
@@ -260,6 +272,14 @@ function pageAudit(opts) {
     var ringOnCard = unpm(over(pm(col), pm(card))), ringOnPage = unpm(over(pm(col), pm(page)));
     // overflow で切り取られないか（リングの外周が、切り取る祖先の内側に収まっているか）
     var r0 = ringEl.getBoundingClientRect(), ext = Math.max(0, off + w);
+    if (pseudo) {
+      // 疑似要素（position: absolute）の箱は、包含ブロック（ringEl から上へ、いちばん近い position の
+      // 付いた要素）の padding の箱から、計算後の left・top・width・height で求める
+      var cb = ringEl;
+      while (cb.parentElement && getComputedStyle(cb).position === 'static') cb = cb.parentElement;
+      var cr = cb.getBoundingClientRect(), px = cr.left + cb.clientLeft + parseFloat(rcs.left), py = cr.top + cb.clientTop + parseFloat(rcs.top);
+      r0 = { left: px, top: py, right: px + parseFloat(rcs.width), bottom: py + parseFloat(rcs.height) };
+    }
     var box = { l: r0.left - ext, t: r0.top - ext, r: r0.right + ext, b: r0.bottom + ext };
     var clipBy = null;
     for (var a = ringEl.parentElement; a && a !== document.documentElement; a = a.parentElement) {
@@ -270,7 +290,7 @@ function pageAudit(opts) {
       if (box.l < pl - 0.5 || box.t < pt - 0.5 || box.r > pr + 0.5 || box.b > pb + 0.5) { clipBy = desc(a) + ' (' + Math.round(pl) + ',' + Math.round(pt) + '–' + Math.round(pr) + ',' + Math.round(pb) + ' vs ring ' + Math.round(box.l) + ',' + Math.round(box.t) + '–' + Math.round(box.r) + ',' + Math.round(box.b) + ')'; break; }
     }
     var result = {
-      sel: desc(ringEl), focusVisible: focusVisible, style: rcs.outlineStyle, width: w, offset: off, color: rcs.outlineColor, alpha: col.a,
+      sel: desc(ringEl) + (pseudo || ''), focusVisible: focusVisible, style: rcs.outlineStyle, width: w, offset: off, color: rcs.outlineColor, alpha: col.a,
       card: Math.floor(ratio(ringOnCard, unpm(pm(card))) * 100) / 100,
       page: Math.floor(ratio(ringOnPage, unpm(pm(page))) * 100) / 100,
       around: Math.floor(ratio(ringOnAround, around) * 100) / 100, aroundHex: hex(around), clipBy: clipBy
@@ -349,8 +369,8 @@ function pageAudit(opts) {
     await page.waitForTimeout(250);
     return ok;
   }
-  async function ring(page, scope, label, target, ringOn) {
-    const r = await page.evaluate(pageAudit, { mode: 'ring', target: target, ringOn: ringOn || null });
+  async function ring(page, scope, label, target, ringOn, pseudo) {
+    const r = await page.evaluate(pageAudit, { mode: 'ring', target: target, ringOn: ringOn || null, pseudo: pseudo || null });
     if (!r || r.missing) { notes.push('[' + scope.scheme + ' ' + scope.width + '] リング「' + label + '」の対象 ' + target + ' が見つからないため測っていません'); return; }
     const bad = [];
     if (!r.focusVisible && !ringOn) bad.push(':focus-visible にならない');
@@ -369,6 +389,13 @@ function pageAudit(opts) {
     }
   }
   const ringSummary = [];
+  // 顧客一覧の並べ替えの見出し（6列すべて）。リングはマス全体に重ねたボタンの ::before に内側へ描くので、
+  // 見出しのマス（スマホ幅では overflow: hidden）に切られないこと
+  async function rfmSortRings(page, scope) {
+    for (const k of RFM_SORT_KEYS) {
+      await ring(page, scope, '表の並べ替え見出し「' + k + '」（スクロールの中）', '#rfmTable th[data-k="' + k + '"] .th-sort', null, '::before');
+    }
+  }
 
   for (const scheme of SCHEMES) for (const width of WIDTHS) {
     const o = await openPage(scheme, width);
@@ -431,12 +458,23 @@ function pageAudit(opts) {
     await ring(p, scope, 'スタッフ選択（横スクロールの行）', '#staffSeg button');
     await go(p, 'rfm');
     await ring(p, scope, '顧客グループの行（overflow:hidden の中）', '.view.active .ios-list summary');
-    await ring(p, scope, '表の並べ替え見出し（スクロールの中）', '#rfmTable th[data-k] .th-sort');
+    await rfmSortRings(p, scope);
     await ring(p, scope, 'カード内のボタン', '#rfmCallbackToggle');
     await go(p, 'data');
     await ring(p, scope, 'URLの入力欄（.sheet-input）', '#sheetUrlYoyaku');
     await ring(p, scope, 'アップロード（dropzone）', '.view.active .dropzone');
     console.log('  ' + scheme.padEnd(5) + ' ' + String(width).padStart(4) + 'px  ' + perState.join(' · '));
+    o.errors.forEach(function (e) { fail++; addFail('pageerror|' + e, '[' + scheme + '] ページのエラー: ' + e.slice(0, 120), String(width)); });
+    await o.ctx.close();
+  }
+
+  // 並べ替えの見出しのリングは、見出しのマスがいちばん狭くなる幅（320px・340px。th の左右の余白が 3px）でも測る
+  for (const scheme of SCHEMES) for (const width of RING_ONLY_WIDTHS) {
+    const o = await openPage(scheme, width);
+    const p = o.page;
+    await go(p, 'rfm');
+    await p.keyboard.press('Tab');
+    await rfmSortRings(p, { scheme: scheme, width: width });
     o.errors.forEach(function (e) { fail++; addFail('pageerror|' + e, '[' + scheme + '] ページのエラー: ' + e.slice(0, 120), String(width)); });
     await o.ctx.close();
   }
@@ -461,7 +499,7 @@ function pageAudit(opts) {
   await browser.close();
   server.close();
 
-  console.log('\n\x1b[1mCONTRAST AUDIT\x1b[0m（' + SCHEMES.join('/') + ' × ' + WIDTHS.join('/') + 'px、文字 4.5:1・大きい文字 3:1・フォーカスリング 3:1）');
+  console.log('\n\x1b[1mCONTRAST AUDIT\x1b[0m（' + SCHEMES.join('/') + ' × ' + WIDTHS.join('/') + 'px、文字 4.5:1・大きい文字 3:1・フォーカスリング 3:1。並べ替えの見出しのリングは ' + RING_ONLY_WIDTHS.join('/') + 'px でも）');
   ringSummary.forEach(function (s) { console.log('  ring  ' + s); });
   notes.forEach(function (n) { console.log('  \x1b[33mnote\x1b[0m  ' + n); });
   if (skippedSeen.size) {

@@ -206,8 +206,9 @@
   // ---- metric help icons (tap a small "?" for a plain-language description) --
   // A tiny circular button appended right after a label string; the popover is a
   // single shared element positioned near whichever icon is tapped. Capture-phase
-  // so it can stop the click before it reaches things like the RFM table's
-  // sortable <th> (which has its own click handler for sorting).
+  // so it can stop the click before it reaches any handler further up. (The RFM
+  // table's header sorts through its own inner .th-sort button, which does not
+  // contain the icon, so a tap on the icon never sorts.)
   function help(text) { return '<button type="button" class="help-ico" data-help="' + esc(text) + '" aria-label="説明を見る">i</button>'; }
   // 説明文の中では <b> <br> <code> だけを飾りとして使える。それ以外はすべて
   // 文字として表示する（説明文は作者が書いた定数だが、念のため許可制にしておく）。
@@ -219,9 +220,14 @@
     helpPopEl.innerHTML = helpHtml(btn.dataset.help);
     var r = btn.getBoundingClientRect();
     // 左右は画面の端ではなく、本文と同じ余白（.app の左右の padding。iPhone の横向きでは
-    // ノッチ・ダイナミックアイランドを避けた幅）の内側に収める
+    // ノッチ・ダイナミックアイランドを避けた幅）の内側に収める。幅は文を入れてから実際に測る
+    // （CSS の max-width は 300px。以前は 260px と決め打ちしていたため、右端の ⓘ では
+    // 説明が右の余白へ最大 40px はみ出していた）。前に開いた位置（右端の近く）のままでは
+    // 幅が縮んで測れるため、左の余白の位置に置いてから測る。
     var g = C.edgeGutters();
-    var left = Math.max(g.l, Math.min(window.innerWidth - g.r - 260, r.left + r.width / 2 - 130));
+    helpPopEl.style.left = g.l + 'px';
+    var w = helpPopEl.offsetWidth;
+    var left = Math.max(g.l, Math.min(window.innerWidth - g.r - w, r.left + r.width / 2 - w / 2));
     helpPopEl.style.left = left + 'px';
     // 画面の中に収める: 基本は ? の下。下に入りきらなければ ? の上、上にも入らなければ
     // 画面内に押し込む（長い説明文がスマホで下にはみ出し、スクロールすると閉じてしまって
@@ -420,10 +426,16 @@
       scroller.scrollLeft = Math.max(0, act.offsetLeft - (scroller.clientWidth - act.offsetWidth) / 2);
     }
     // キーボードでフォーカスを移したとき、一部だけ見えているボタンは行の中で全体が見える位置へ
-    // （ブラウザは、少しでも見えている要素へのフォーカスでは横にスクロールしない）
+    // （ブラウザは、少しでも見えている要素へのフォーカスでは横にスクロールしない）。
+    // マウス・タップでのフォーカス（:focus-visible にならない）では動かさない: 押している間に行が
+    // 動くと、指・ボタンを離した位置が別の要素になり、クリックが届かず選べなかった。
+    // :focus-visible が使えないブラウザでは、これまでどおり動かす。
     if (scroller) seg.addEventListener('focusin', function (e) {
       var b = e.target.closest && e.target.closest('button[data-k]');
-      if (b && scroller.scrollWidth > scroller.clientWidth) b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      if (!b || scroller.scrollWidth <= scroller.clientWidth) return;
+      var kb = true;
+      try { kb = b.matches(':focus-visible'); } catch (err) {}
+      if (kb) b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     });
     seg.addEventListener('click', function (e) {
       var b = e.target.closest('button[data-k]'); if (!b || b.classList.contains('active')) return;
@@ -1476,11 +1488,17 @@
     ];
     // 見出しは列見出し（th）のまま並べ替えの状態（aria-sort）を持ち、並べ替えは中の <button> で行う。
     // 説明（ⓘ）のボタンは並べ替えのボタンの外に置く（ボタンの中にボタンを入れない）。
+    // 読み上げる名前は列の名前だけ（例「R (日)」）。th は中身（ボタン・説明・↓）から名前を作るため
+    // aria-label で列の名前を与え、ボタンも同じ名前にする（単位はスマホで隠すので aria-label に入れる）。
+    // 並べ替えの向き（↓↑）は aria-sort が伝えるので、矢印は読み上げない（aria-hidden）。
+    // 押せる範囲は見出しのマス全体（styles.css の .th-sort::before）。
     var thead = '<thead><tr>' + cols.map(function (c) {
-      return '<th scope="col" data-k="' + c.k + '"' +
-        (rfmSort.key === c.k ? ' aria-sort="' + (rfmSort.dir > 0 ? 'ascending' : 'descending') + '" class="sorted' + (rfmSort.dir > 0 ? ' asc' : '') + '"' : '') + '>' +
-        '<button type="button" class="th-sort" aria-label="' + c.label + (c.unit ? ' ' + c.unit : '') + 'で並べ替え">' +
-        c.label + (c.unit ? ' <span class="th-unit">' + c.unit + '</span>' : '') + '</button>' + (c.help ? help(c.help) : '') + '</th>';
+      var nm = c.label + (c.unit ? ' ' + c.unit : ''), on = rfmSort.key === c.k;
+      return '<th scope="col" data-k="' + c.k + '" aria-label="' + nm + '"' +
+        (on ? ' aria-sort="' + (rfmSort.dir > 0 ? 'ascending' : 'descending') + '" class="sorted' + (rfmSort.dir > 0 ? ' asc' : '') + '"' : '') + '>' +
+        '<button type="button" class="th-sort"' + (c.unit ? ' aria-label="' + nm + '"' : '') + '>' +
+        c.label + (c.unit ? ' <span class="th-unit">' + c.unit + '</span>' : '') + '</button>' + (c.help ? help(c.help) : '') +
+        (on ? '<span class="th-dir" aria-hidden="true">' + (rfmSort.dir > 0 ? ' ↑' : ' ↓') + '</span>' : '') + '</th>';
     }).join('') + '</tr></thead>';
     var tbody = '<tbody>' + rows.map(function (c) {
       var col = cvar(SEG_COLOR[c.seg] || '--series-6');
@@ -2614,18 +2632,64 @@
   // ビューを同じ構造のまま描き直すとき（OSのライト／ダーク切り替え）に、操作中の状態を
   // 戻す。描き直すとボタンや表が作り直され、フォーカスは <body> に落ち、開いていた
   // <details> は閉じ、表の中のスクロール位置も先頭に戻ってしまうため。
-  // 同じデータ・同じ構造の描き直しなので、要素は「id」か「ビューの中で何番目か」で対応づける。
+  // 開いている項目・表の中のスクロール位置は「ビューの中で何番目か」で対応づけて、すぐに戻す。
+  // フォーカスは、グラフが描き終わった後（flush() の次のフレーム＝2フレーム後）に戻す:
+  //  - グラフは flush() の requestAnimationFrame で描くため、描き直した直後はメーターの ⓘ が
+  //    まだ無い。そこで「何番目か」を数えると、別の（画面の外の）ⓘ にフォーカスが移っていた。
+  //  - グラフが空のうちにフォーカスすると、Chromium のスクロールアンカーがその部品を基準にし、
+  //    後からグラフが描かれた分だけページが動いて、部品が画面の外へ押し出されていた。
+  // 部品は、数が同じなら「何番目か」（手がかりも同じもの）で、違えば手がかり（id・説明の文・
+  // data-k と囲みの id）と、同じ手がかりの中で何番目かで探す。見つからなければフォーカスは
+  // <body> のまま（別の部品へは移さない）。その間に利用者がフォーカスやタブを移していたら戻さない。
   var FOCUSABLE = 'a[href], button, input, select, textarea, summary, [tabindex]';
   var SCROLLERS = '.table-wrap, .subnav.seg-scroll';
+  function focusKey(n) {
+    if (n.id) return '#' + n.id;
+    var h = n.getAttribute('data-help');
+    if (h != null) return 'help:' + h;
+    var o = n.closest('[data-k], [data-m]');   // 切り替えのボタン・並べ替えの見出し
+    if (!o) return null;
+    var box = o.parentNode && o.parentNode.closest ? o.parentNode.closest('[id]') : null;
+    return n.tagName + ':' + (box ? box.id : '') + ':' + (o.getAttribute('data-k') || o.getAttribute('data-m'));
+  }
+  function restoreFocus(view, f) {
+    if (!f || state.view !== view) return;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    var root = $('#view-' + view); if (!root) return;
+    var L = root.querySelectorAll(FOCUSABLE), t = null, c = L[f.idx];
+    if (L.length === f.count && c && c.tagName === f.tag && focusKey(c) === f.key) t = c;
+    else if (f.key != null) {
+      var same = Array.prototype.filter.call(L, function (n) { return focusKey(n) === f.key; });
+      c = same[f.ord];
+      if (same.length === f.same && c && c.tagName === f.tag) t = c;
+    }
+    if (t) { try { t.focus({ preventScroll: true }); } catch (e) {} }
+  }
   function preserveViewState(fn) {
-    var root = $('#view-' + state.view);
+    var view = state.view, root = $('#view-' + view);
     if (!root) { preserveInputs(fn); return; }
     var ae = document.activeElement, focus = null;
     if (ae && ae !== document.body && root.contains(ae)) {
-      focus = ae.id ? { id: ae.id } : { idx: Array.prototype.indexOf.call(root.querySelectorAll(FOCUSABLE), ae), tag: ae.tagName };
+      var all = root.querySelectorAll(FOCUSABLE), key = focusKey(ae);
+      var same = key == null ? [] : Array.prototype.filter.call(all, function (n) { return focusKey(n) === key; });
+      focus = { idx: Array.prototype.indexOf.call(all, ae), count: all.length, tag: ae.tagName, key: key, ord: same.indexOf(ae), same: same.length };
     }
     var opened = Array.prototype.map.call(root.querySelectorAll('details'), function (d) { return d.open; });
     var scrolls = Array.prototype.map.call(root.querySelectorAll(SCROLLERS), function (n) { return [n.scrollTop, n.scrollLeft]; });
+    // グラフが描かれるまでビューの高さを保つ（一時的にページが短くなり、下の方を見ていたときに
+    // スクロール位置が押し戻されるのを防ぐ）。戻すのはフォーカスと同じく2フレーム後。
+    // （描き直しより先に登録しても、2つ目のフレームは flush() がグラフを描いたフレームの次になる）
+    // 同じ2フレームの間は、ページのスクロールアンカー（Chromium）も止める。描き直しの中でスタッフ選択の行を
+    // 選んでいる人の位置へ寄せるとき（wireSeg の scrollLeft）と、下で表の中のスクロール位置を戻すときに、
+    // グラフがまだ空の配置でレイアウトが走り、そこで選ばれたアンカーが、後でグラフが描かれた分だけページを
+    // 動かしていた（フォーカスの有無によらず 200〜600px）。高さは保ち、グラフは同じ大きさで描き直すので、
+    // 止めても画面の位置は変わらない。
+    var lockEl = root, de = document.documentElement;
+    lockEl.style.minHeight = lockEl.offsetHeight + 'px';
+    de.style.overflowAnchor = 'none';
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () { lockEl.style.minHeight = ''; de.style.overflowAnchor = ''; restoreFocus(view, focus); });
+    });
     preserveInputs(fn);
     root = $('#view-' + state.view);
     if (!root) return;
@@ -2633,10 +2697,6 @@
     if (ds.length === opened.length) Array.prototype.forEach.call(ds, function (d, i) { d.open = opened[i]; });
     var sc = root.querySelectorAll(SCROLLERS);
     if (sc.length === scrolls.length) Array.prototype.forEach.call(sc, function (n, i) { n.scrollTop = scrolls[i][0]; n.scrollLeft = scrolls[i][1]; });
-    if (focus && (!document.activeElement || document.activeElement === document.body)) {
-      var t = focus.id ? document.getElementById(focus.id) : root.querySelectorAll(FOCUSABLE)[focus.idx];
-      if (t && (focus.id || t.tagName === focus.tag)) { try { t.focus({ preventScroll: true }); } catch (e) {} }
-    }
   }
   function preserveInputs(fn) {
     var root = $('#view-' + state.view), snap = [];
