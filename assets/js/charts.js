@@ -442,13 +442,20 @@
     var GAP = 2;
     // 棒の太さ（どの月も同じ）。積み上げは1本、横並びは系列の数だけ並べる。
     var barW = Math.min(28, band * 0.62);
-    var innerW = band * 0.72, bw = Math.min(26, innerW / series.length - GAP);
+    // 横並び（複数系列）の棒: 1本ぶんの幅が隙間（2px）より狭いとき（狭い画面に月×スタッフが多い）は隙間を詰め、
+    // 太さは 0.5px 以上にする。以前は太さが負になり、棒が描かれなかった（ブラウザも width の負の値をエラーにする）。
+    // かたまりは帯の中央（項目名の真上）に置く。以前はかたまりを帯の 72% の幅の左端から並べていたため、
+    // 棒の太さが上限（26px）で止まる広い画面ほど、かたまりが項目名より左にずれていた。
+    var innerW = band * 0.72;
+    var gapX = series.length > 1 && innerW / series.length < GAP + 1 ? 0 : GAP;
+    var bw = Math.max(0.5, Math.min(26, innerW / series.length - gapX));
+    var clusterW = series.length * (bw + gapX) - gapX;
     // 棒の上の数値ラベル: 書式も、数字1つに使える横幅も、文字の大きさもグラフ1枚で1つ。
     // 積み上げ・単系列は帯の幅まで使える（数字を縮めずに読めるように）。複数系列の横並びは
     // 隣の棒の数字とぶつからないよう、棒1本ぶんの幅まで。
     var fmtLabel = labelFmt(scale, opts.totalFmt || opts.valueFmt || fmtCompact);
     var oneBar = opts.stacked || series.length === 1;
-    var labelRoom = oneBar ? Math.max((opts.stacked ? barW : bw) + 8, band - 4) : bw + GAP + 2;
+    var labelRoom = oneBar ? Math.max((opts.stacked ? barW : bw) + 8, band - 4) : bw + gapX + 2;
     var labelFont = oneBar ? VALUE_FONT : 10.5;
     var labels = [];
     // 下端の印（値の無い項目の「—」・0 の棒の数値）に触れるための透明な範囲（opts.nullLabel のグラフだけ）。
@@ -457,7 +464,7 @@
     // （enableDragReveal は、触れる範囲の上で始まったなぞりをグラフの操作として扱う）。
     var taps = [];
     function baseTap(midX) {
-      var tw = Math.min(44, series.length === 1 ? band : bw + GAP), top = Math.max(padT, padT + plotH - 34);
+      var tw = Math.min(44, series.length === 1 ? band : bw + gapX), top = Math.max(padT, padT + plotH - 34);
       var r = svgEl('rect', { x: midX - tw / 2, y: top, width: tw, height: padT + plotH + 10 - top, fill: 'transparent', 'class': 'kate-hit' });
       svg.appendChild(r); taps.push(r);
       return r;
@@ -493,8 +500,8 @@
         series.forEach(function (s, si) {
           // 棒の左端。単系列の棒は帯の中央（項目名の真上）に置く。以前は複数系列と同じく帯の 72% の幅の
           // 左端から並べていたため、棒の太さが上限（26px）で止まる広い画面ほど、棒・数値・「—」が項目名より
-          // 左にずれていた（曜日別で 768px 約19px・1280px 約40px）。複数系列の横並びは従来どおり。
-          var x = series.length === 1 ? cx - bw / 2 : cx - innerW / 2 + si * (bw + GAP);
+          // 左にずれていた（曜日別で 768px 約19px・1280px 約40px）。複数系列の横並びも、かたまりを中央に置く。
+          var x = series.length === 1 ? cx - bw / 2 : cx - clusterW / 2 + si * (bw + gapX);
           // 値の無い項目（null）: opts.nullLabel を渡したグラフ（曜日別の次回予約率）だけ、0 の棒と
           // 見分けがつくよう棒を描かずに、その位置の下端に印（「—」）を置き、触れると理由
           // （opts.nullTips[項目]）を出す。渡さないグラフ（稼働率など）は従来どおり（高さ0の棒）。

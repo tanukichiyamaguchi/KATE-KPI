@@ -110,10 +110,12 @@
     return null;
   }
   // 金額セル → 数値（0・空・読めない値は「目標なし」＝ null）
-  function parseAmount(v) {
+  // unit: 見出しに「（万円）」「（千円）」と書いた列の単位（数字だけのセルに掛ける。セルに「万」「千」が
+  // 付いていればセルの方を使う）。
+  function parseAmount(v, unit) {
     var s = compact(v).replace(/[,¥￥円]/g, '');
     if (!s) return null;
-    var mul = 1;
+    var mul = unit || 1;
     if (/万$/.test(s)) { mul = 10000; s = s.slice(0, -1); }
     else if (/千$/.test(s)) { mul = 1000; s = s.slice(0, -1); }
     if (!/^\d+(\.\d+)?$/.test(s)) return null;
@@ -129,6 +131,11 @@
   var NOTE_RE = /[（(][^）)]*[）)]/g;                          // （税抜）（指名）などの括弧書き
   var TAX_NOTE_RE = /[（(](税込み?|税抜き?|税別)[）)]/g;         // 税の注記だけの括弧書き
   var TAX_WORD_RE = /(税込み?|税抜き?|税別)/g;
+  var UNIT_NOTE_RE = /[（(](万円|千円|円)[）)]/g;                 // 金額の単位の括弧書き
+  // 「目標」の見出しに付く「誰の目標か」の括弧書き（「目標（お店）」「売上目標（全体）」「目標（売上）」）。
+  // 「（合計）」はスタッフの目標を足した確認用の列と同じ扱い（お店の列が別にあれば使わない）。
+  var SHOP_NOTE_RE = /[（(](お店|店舗|店|全体|店舗全体|お店全体|全店|売上)[）)]/g;
+  var SUM_NOTE_RE = /[（(](合計|お店合計|店舗合計)[）)]/g;
   var TAX_TAIL_RE = /(税込み?|税抜き?|税別)$/;
   var LEAD_NOTE_RE = /^([（(][^）)]*[）)]|税込み?|税抜き?|税別)+/;   // 名前の前に付いた注記（「(担当)momo」「税込momo」）
   var STAFF_SUFFIX_RE = /^(さん)?(の)?(売上)?(目標)?(金額)?$/;  // スタッフ名のあとに付けてよい語（この順）
@@ -170,22 +177,30 @@
     var raw = compact(label);
     if (!raw || raw === 'データ更新日時') return null;
     var taxIncl = /税込/.test(raw);
+    var unit = /[（(]万円[）)]/.test(raw) ? 10000 : /[（(]千円[）)]/.test(raw) ? 1000 : 1;
+    var withUnit = function (o) { if (unit !== 1) o.unit = unit; return o; };
     var who = matchStaff(raw.toLowerCase(), staff);
-    if (who != null) return { key: 'staff', name: who, taxIncl: taxIncl, label: norm(label) };
+    if (who != null) return withUnit({ key: 'staff', name: who, taxIncl: taxIncl, label: norm(label) });
     // スタッフ名に当てはまらない見出しは、注記と「の売上目標」などを除いて、お店の列か判定する
     var core = raw.replace(NOTE_RE, '').replace(TAX_WORD_RE, '');   // （税抜）などの注記を除く
     var base = core.replace(/(の)?(売上)?(目標)?(金額)?$/g, '').replace(/さん$/, '');
     if (!base) {
       // 「目標」と書いた見出し（「売上目標」「目標」「目標金額」「売上目標金額」「売上（目標）」）だけを、
-      // 誰の列とも書いていないお店の目標の列とみなす。除くのは税の注記（（税込）など）だけ。
-      // 「売上」「金額」「売上（実績）」「売上（前年）」「目標（参考）」などは実績・参考の列のことが
-      // 多いので、お店の目標にしない（使わない列として知らせる）。
-      var tgt = raw.replace(TAX_NOTE_RE, '').replace(/[（(]目標[）)]/g, '目標').replace(TAX_WORD_RE, '');
-      if (/^(売上)?目標(金額)?$/.test(tgt)) return { key: 'store', name: 'お店', taxIncl: taxIncl, label: norm(label) };
+      // 誰の列とも書いていないお店の目標の列とみなす。除くのは税・金額の単位・「誰の目標か」の注記
+      // （（税込）（円）（お店）（全体）など）だけ。「売上」「金額」「売上（実績）」「売上（前年）」
+      // 「目標（参考）」などは実績・参考の列のことが多いので、お店の目標にしない（使わない列として知らせる）。
+      var tgt = raw.replace(TAX_NOTE_RE, '').replace(UNIT_NOTE_RE, '').replace(/[（(]目標[）)]/g, '目標').replace(TAX_WORD_RE, '');
+      var sumNote = tgt.replace(SUM_NOTE_RE, '') !== tgt;
+      tgt = tgt.replace(SUM_NOTE_RE, '').replace(SHOP_NOTE_RE, '');
+      if (/^(売上)?目標(金額)?$/.test(tgt)) {
+        var sc = { key: 'store', name: 'お店', taxIncl: taxIncl, label: norm(label) };
+        if (sumNote) sc.sum = true;
+        return withUnit(sc);
+      }
       return core ? { key: 'unknown', name: core, taxIncl: taxIncl, label: norm(label) } : null;
     }
-    if (STORE_RE.test(base)) return { key: 'store', name: 'お店', taxIncl: taxIncl, label: norm(label) };
-    if (STORE_SUM_RE.test(base)) return { key: 'store', name: 'お店', taxIncl: taxIncl, label: norm(label), sum: true };
+    if (STORE_RE.test(base)) return withUnit({ key: 'store', name: 'お店', taxIncl: taxIncl, label: norm(label) });
+    if (STORE_SUM_RE.test(base)) return withUnit({ key: 'store', name: 'お店', taxIncl: taxIncl, label: norm(label), sum: true });
     return { key: 'unknown', name: base, taxIncl: taxIncl, label: norm(label) };
   }
 
@@ -207,7 +222,7 @@
   function readRow(line, cols) {
     var row = { store: null, staff: {} }, any = false, firstLabel = {}, clashOf = {}, clashes = [];
     cols.forEach(function (col) {
-      var amt = parseAmount(line[col.idx]);
+      var amt = parseAmount(line[col.idx], col.unit);
       if (amt == null) return;
       any = true;
       var cell = { amount: amt, taxIncl: col.taxIncl };
@@ -248,7 +263,7 @@
       var k = classify(h, staff);
       if (!k) return;
       if (k.key === 'unknown') { unknown.push(k.label); return; }
-      cols.push({ idx: i, key: k.key, name: k.name, taxIncl: k.taxIncl, label: k.label, sum: !!k.sum });
+      cols.push({ idx: i, key: k.key, name: k.name, taxIncl: k.taxIncl, label: k.label, sum: !!k.sum, unit: k.unit || 1 });
     });
     // 「お店」などはっきりしたお店の列があれば、「合計」「お店合計」の列は使わない
     var mainStore = cols.filter(function (col) { return col.key === 'store' && !col.sum; })[0];

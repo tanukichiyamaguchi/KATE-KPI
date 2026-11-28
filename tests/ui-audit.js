@@ -249,7 +249,7 @@ const SCENARIOS = [
           // 1) vertical text: a short label (≤10 chars) should never occupy 3+
           //    lines. (2 lines is a legitimate wrap on very narrow phones; 3+
           //    means the text is stacking a character or two per line.)
-          var els = document.querySelectorAll('th, td, .chip, .seg-tag, .pb-tag, .mini-stat span, .kate-legend-item');
+          var els = document.querySelectorAll('th, td, .chip, .seg-tag, .pb-tag, .mini-stat span, .kate-legend-item, .status-line b, .status-line code');
           for (var i = 0; i < els.length; i++) {
             var el = els[i];
             if (!el.offsetParent) continue;

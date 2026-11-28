@@ -339,6 +339,30 @@ h('■ 単系列の棒は帯の中央（項目名の真上）・値の無い項�
     check(w + 'px: 触れる範囲（3つ）は数値の文字（0%）より上に重ねる（文字の上でも吹き出しが出る）',
       r.hits.length === 3 && r.vlabels.length > 0 && r.hits.every(function (hr) { return r.vlabels.every(function (l) { return idx(hr) > idx(l); }); }), 'hits=' + r.hits.length);
   });
+  // 4) 複数系列の横並び（スタッフ別の月の売上など）: どの幅でも棒の太さは正（0.5px 以上）、かたまりの中心は項目名の真上。
+  //    以前は狭い画面に月×スタッフが多いと太さが負になって棒が描かれず（6人×25ヶ月の 320px など）、
+  //    広い画面では太さが上限で止まるぶん、かたまりが項目名より左にずれていた（2人×3ヶ月の 1150px で約29px）
+  {
+    let worstNeg = Infinity, negWhere = '', worstOff = 0, offWhere = '';
+    [[2, 3], [2, 37], [3, 7], [6, 14], [6, 25]].forEach(function (d) {
+      const nS = d[0], nG = d[1];
+      const groups = Array.from({ length: nG }, function (_, i) { return (i + 1) + '月'; });
+      const series = Array.from({ length: nS }, function (_, si) { return { name: 'S' + si, values: groups.map(function (_, gi) { return 10 + ((gi * 7 + si * 13) % 50); }) }; });
+      for (let w = 220; w <= 1400; w += 20) {
+        const r = cols(w, { groups: groups, series: series });
+        r.bars.forEach(function (b) { const bw = +b.getAttribute('width'); if (bw < worstNeg) { worstNeg = bw; negWhere = nS + '系列×' + nG + '項目 ' + w + 'px'; } });
+        // 項目名は間引かれることがあるので、名前（「N月」）から何番目の項目かを読む
+        r.axis.forEach(function (a) {
+          const gi = groups.indexOf(a.textContent), mine = r.bars.slice(gi * nS, gi * nS + nS);
+          const left = +mine[0].getAttribute('x'), right = +mine[nS - 1].getAttribute('x') + +mine[nS - 1].getAttribute('width');
+          const off = (left + right) / 2 - +a.getAttribute('x');
+          if (Math.abs(off) > Math.abs(worstOff)) { worstOff = off; offWhere = nS + '系列×' + nG + '項目 ' + w + 'px ' + off.toFixed(2) + 'px'; }
+        });
+      }
+    });
+    check('複数系列の棒の太さは、どの幅でも 0.5px 以上（最も細い ' + worstNeg.toFixed(2) + 'px・' + negWhere + '）', worstNeg >= 0.5 - 1e-9, negWhere);
+    check('複数系列の棒のかたまりは項目名の真上（最大のずれ ' + Math.abs(worstOff).toFixed(2) + 'px）', Math.abs(worstOff) < 1e-6, offWhere);
+  }
   // 3) nullLabel を渡さないグラフ（稼働率など）は従来どおり: null も 0 も高さ0の棒で、数値・「—」・触れる範囲なし
   const plain = cols(358, { groups: DOW, series: [{ name: '稼働率', values: V }] });
   eq('nullLabel なし: 棒7本（null・0 は高さ0）・数値は 0 より大きい4本だけ・「—」も触れる範囲も無い',
