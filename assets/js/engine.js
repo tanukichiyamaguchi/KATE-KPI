@@ -423,18 +423,20 @@
       var v = byCust[c.key].filter(function (r) { return r.isVisited && r.date; }).sort(function (a, b) { return a.date - b.date; });
       var ownGaps = [], base = null, prev = null;   // base＝周期の起点（お直しでない直前の来店）、prev＝直前の来店
       v.forEach(function (r) {
-        if (prev && dayDiff(r.date, prev.date) <= TOUCHUP_MAX_DAYS && r.kaikei === 0) { touchUps++; prev = r; return; }   // お直し
+        // 0円かどうかは、税抜の換算でできる端数（返金を含む同じ日の会計の合計が −0.0000000001円 になる等）を
+        // 許して判定する（税込でも税抜でも同じ来店がお直しになるように。1円以上の会計は税抜でも 0.9円以上）
+        if (prev && dayDiff(r.date, prev.date) <= TOUCHUP_MAX_DAYS && Math.abs(r.kaikei) < 0.5) { touchUps++; prev = r; return; }   // お直し
         if (base) { var g = dayDiff(r.date, base.date); if (g > 0) { gaps.push(g); ownGaps.push(g); } }
         base = r; prev = r;
       });
       custOwnCycle[c.key] = ownGaps.length ? median(ownGaps) : null;
       if (ownGaps.length) visitCycleCustomers++;   // 別の日に2回以上来店した方（お直しを除く。周期の中央値の元になった人数）
     });
-    // 別の日に2回来店した方がまだいない（開店直後・連携したばかり）ときは、周期そのものが無い。
+    // 別の日に2回来店した方（お直しを除く）がまだいない（開店直後・連携したばかり）ときは、周期そのものが無い。
     // 0日として扱うと、全員が来店の翌日から「周期超過＝呼び戻し候補」になるため null にする。
     var visitCycleMedianDays = gaps.length ? median(gaps) : null;
-    // 自分の間隔が無い方（来店1回だけ。同じ日の2件も1回）の周期は、お店全体の中央値に最低30日を付けたもの。
-    // 開店直後・連携直後は数人の短い間隔（3日後のお直しなど）だけで中央値が決まり、そのままだと
+    // 自分の間隔が無い方（来店1回だけ・お直しのほかに再来店の無い方。同じ日の2件も1回）の周期は、お店全体の中央値に最低30日を付けたもの。
+    // 開店直後・連携直後は数人の短い間隔（3日後の有料の再来店など）だけで中央値が決まり、そのままだと
     // 来店して数日の方まで「周期超過＝呼び戻し候補」になるため（cohortFixMatureDays と同じ下限）。
     // お店全体の中央値そのもの（visitCycleMedianDays・画面の来店周期）は下限を付けずにそのまま出す。
     var fallbackCycleDays = visitCycleMedianDays == null ? null : Math.max(visitCycleMedianDays, 30);
@@ -1191,7 +1193,7 @@
     // 1.5倍を超えている顧客に「周期超過」フラグを立てる。
     // 呼び戻しの対象は「周期超過」かつ「これからの予約（受付待ち・基準日より後）が
     // 入っていない」お客様。以前は周期超過だけで判定していたため、すでに次の予約を
-    // 入れているお客様まで呼び戻しの候補に出ていた（サンプルでは周期超過144人中1人。
+    // 入れているお客様まで呼び戻しの候補に出ていた（サンプルでは周期超過142人中1人。
     // お客様の照合は名前ではなく顧客キー custKey で行う。サンプルは同姓同名の別人が
     // 多く、名前で数えると18人と過大に出る）。
     // 周期超過そのもの（cycleOverdue）は従来どおりの意味で残し、予約の有無は

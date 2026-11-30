@@ -554,11 +554,11 @@ async function dowTouchDrag(page, cdp, day, dy) {
     await p.evaluate(function () { location.hash = '#overview'; });
     await p.waitForTimeout(500);
     const cyc = await text(p, '[data-kpi="store-cycle"]');
-    check('お店: 来店周期は「—」（別の日に2回来店した方がまだ少ないため（4人・中央値27.5日））', cyc && /来店周期\s*i?\s*—/.test(cyc) && /別の日に2回来店した方がまだ少ないため（4人・中央値27.5日）/.test(cyc) && !/28日/.test(cyc), true);
+    check('お店: 来店周期は「—」（別の日に2回来店した方（お直しを除く）がまだ少ないため（4人・中央値27.5日））', cyc && /来店周期\s*i?\s*—/.test(cyc) && /別の日に2回来店した方（お直しを除く）がまだ少ないため（4人・中央値27.5日）/.test(cyc) && !/28日/.test(cyc), true);
     await storeSeg(p, 'repeat');
     const meter = await p.evaluate(function () { var m = document.querySelector('#mNext'); return m ? m.textContent.replace(/\s+/g, ' ') : ''; });
     check('お店＞リピート: 次回予約取得率は「—」「再来待ち」（0.0%・0件 ÷ 0件 と書かない）', /—/.test(meter) && /再来待ち/.test(meter) && !/0\.0%|0件 ÷ 0件/.test(meter), true);
-    check('お店＞リピート: 定着カードの来店周期も「—」と4人の中央値', /来店周期の中央値 —（別の日に2回来店した方がまだ少ないため。4人の中央値は27.5日）/.test(await cardSub(p, 'mRepeat')), true);
+    check('お店＞リピート: 定着カードの来店周期も「—」と4人の中央値', /来店周期の中央値 —（別の日に2回来店した方（お直しを除く）がまだ少ないため。4人の中央値は27.5日）/.test(await cardSub(p, 'mRepeat')), true);
     await storeSeg(p, 'time');
     await dowMetric(p, 'nextRes');
     // 文は理由を2つに分けて書く: 「これからの予約」が無いので直近の月の来店は数えない＋このデータはその月の来店だけ
@@ -572,7 +572,43 @@ async function dowTouchDrag(page, cdp, day, dy) {
     await p.evaluate(function () { location.hash = '#rfm'; });
     await p.waitForTimeout(500);
     const rfm = await p.evaluate(function () { return document.querySelector('#view-rfm').textContent.replace(/\s+/g, ' '); });
-    check('顧客: 来店周期は「—」と4人・中央値27.5日', /来店周期\s*i?\s*—\s*別の日に2回来店した方がまだ少ないため（4人・中央値27.5日）/.test(rfm), true);
+    check('顧客: 来店周期は「—」と4人・中央値27.5日', /来店周期\s*i?\s*—\s*別の日に2回来店した方（お直しを除く）がまだ少ないため（4人・中央値27.5日）/.test(rfm), true);
+    check('コンソールエラーなし', o.errors.length, 0);
+    if (o.errors.length) console.log('    ' + o.errors.join('\n    '));
+    await o.ctx.close();
+  }
+
+  console.log('\n\x1b[1m■ 予約データ（再来店はお直しだけ）: 来店周期は「—」と「別の日に2回来店した方（お直しを除く）がまだいません」\x1b[0m');
+  {
+    // 6人が 6/01 に有料 5,000円・6/06 に0円（5日後＝お直し）で来店し、3人は 6/10 に1回だけ。7/20 に受付待ちが1件。
+    // お直しは来店周期に入れないので、周期のもとになる間隔が1つも無い → 来店周期は「—」。6人は別の日に2回来店しているので、
+    // 「別の日に2回来店した方がまだいません」とだけ書くと事実と違う → 「（お直しを除く）」と書く
+    const base = sampleRows().filter(function (r) { return r.status === '会計済み'; })[0];
+    const mk = function (o) {
+      return Object.assign({}, base, { staff: 'momo', start: 1000, end: 1100, dur: 60, route: '直接来店', menu: 'まつげ', menuCat: null, coupon: null, couponCat: null,
+        shohan: null, shohanCat: null, shohanAmount: null, usedGift: null, usedPoint: null, first: null, gender: null }, o);
+    };
+    const rows = [];
+    ['イチ', 'ニ', 'サン', 'ヨン', 'ゴ', 'ロク'].forEach(function (k, i) {
+      rows.push(mk({ status: '会計済み', date: '2026-06-01', custKey: 'オナオシ' + k, name: 'お直し' + (i + 1), kaikeiTotal: 5000, yoyakuTotal: 5000, payPlanned: 5000 }));
+      rows.push(mk({ status: '会計済み', date: '2026-06-06', custKey: 'オナオシ' + k, name: 'お直し' + (i + 1), kaikeiTotal: 0, yoyakuTotal: 0, payPlanned: 0 }));
+    });
+    ['イチ', 'ニ', 'サン'].forEach(function (k, i) {
+      rows.push(mk({ status: '会計済み', date: '2026-06-10', custKey: 'イッカイ' + k, name: '1回' + (i + 1), kaikeiTotal: 5000, yoyakuTotal: 5000, payPlanned: 5000 }));
+    });
+    rows.push(mk({ status: '受付待ち', date: '2026-07-20', custKey: 'イッカイイチ', name: '1回1', kaikeiTotal: null, yoyakuTotal: 5000, payPlanned: 5000 }));
+    const o = await open(browser, { me: 'momo', data: recordsCsv(rows), noTargets: true });
+    const p = o.page;
+    await p.evaluate(function () { location.hash = '#overview'; });
+    await p.waitForTimeout(500);
+    const cyc = await text(p, '[data-kpi="store-cycle"]');
+    check('お店: 来店周期は「—」で「別の日に2回来店した方（お直しを除く）がまだいません」', cyc && /来店周期\s*i?\s*—/.test(cyc) && /別の日に2回来店した方（お直しを除く）がまだいません/.test(cyc), true);
+    await storeSeg(p, 'repeat');
+    check('お店＞リピート: 定着カードも「（お直しを除く）がまだいません」', /来店周期の中央値 —（別の日に2回来店した方（お直しを除く）がまだいません）/.test(await cardSub(p, 'mRepeat')), true);
+    await p.evaluate(function () { location.hash = '#rfm'; });
+    await p.waitForTimeout(500);
+    const rfm = await p.evaluate(function () { return document.querySelector('#view-rfm').textContent.replace(/\s+/g, ' '); });
+    check('顧客: 来店周期も「（お直しを除く）がまだいません」', /来店周期\s*i?\s*—\s*別の日に2回来店した方（お直しを除く）がまだいません/.test(rfm), true);
     check('コンソールエラーなし', o.errors.length, 0);
     if (o.errors.length) console.log('    ' + o.errors.join('\n    '));
     await o.ctx.close();

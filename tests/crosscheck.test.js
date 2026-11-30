@@ -90,8 +90,8 @@ function consistent(label, got, want, tol) { record('consistency', label, got, w
 // 中央値（昇順の配列）。空のときは null（間隔が1つも無い＝周期が無い。0 日にしない）
 const med = a => a.length ? (a.length % 2 ? a[(a.length - 1) / 2] : (a[a.length / 2 - 1] + a[a.length / 2]) / 2) : null;
 // README「呼び戻し候補」の別実装。周期超過＝最終来店からの日数が、本人の来店周期の1.5倍を超えている方。
-// 本人の来店周期＝別の日の来店どうしの間隔（0日は数えない）の中央値。自分の間隔が無い方（1回だけ・同じ日の
-// 2件だけ）はお店全体の中央値（最低30日）。お店全体でも間隔が1つも無いときは周期が無い（null）ので判定しない
+// 本人の来店周期＝別の日の来店どうしの間隔（0日は数えない。お直しは入れない＝cycleGaps）の中央値。自分の間隔が
+// 無い方（1回だけ・同じ日の2件だけ・お直しのほかに再来店の無い方）はお店全体の中央値（最低30日）。お店全体でも間隔が1つも無いときは周期が無い（null）ので判定しない
 // （30日として判定しない）。visited: [{ key, v: 日付順の来店（.d）, last }]、gaps: お店全体の間隔（昇順）、
 // keysWithFuture: これからの予約（受付待ち・基準日より後）があるお客様
 // README「来店周期」: 別の日の来店どうしの間隔。お直し（前の来店から10日以内で、会計が0円の来店）は周期に入れず、
@@ -99,7 +99,8 @@ const med = a => a.length ? (a.length % 2 ? a[(a.length - 1) / 2] : (a[a.length 
 // 決めてから、お直しでない来店どうしの間隔を取る。kaikei の無い来店（下の「別の日の来店なし」のデータ）はお直しにしない
 function cycleGaps(v) {
   const dayMs = 86400000;
-  const touchUp = v.map((x, i) => i > 0 && x.kaikei === 0 && Math.round((x.d - v[i - 1].d) / dayMs) <= 10);
+  // 0円かどうかは、税抜の換算の端数（返金を含む会計の合計など）を許して見る（1円以上の会計は税抜でも 0.9円以上）
+  const touchUp = v.map((x, i) => i > 0 && Math.abs(x.kaikei) < 0.5 && Math.round((x.d - v[i - 1].d) / dayMs) <= 10);
   const kept = v.filter((x, i) => !touchUp[i]), gaps = [];
   for (let i = 1; i < kept.length; i++) { const g = Math.round((kept[i].d - kept[i - 1].d) / dayMs); if (g > 0) gaps.push(g); }
   return { gaps, touchUps: touchUp.filter(Boolean).length };
@@ -233,7 +234,7 @@ function run(TAX, DATA, tag) {
   visited.forEach(c => gaps.push(...cycleGaps(c.v).gaps));
   gaps.sort((a, b) => a - b);
   eq(pre + 'visitCycleMedianDays', S.visitCycleMedianDays, med(gaps));
-  // 来店周期の母数: 別の日に2回以上来店した方（来店日が2種類以上ある方）の人数（5人未満なら画面は「—」）
+  // 来店周期の母数: お直しを除いて別の日に2回以上来店した方（cycleGaps の間隔が1つ以上ある方）の人数（5人未満なら画面は「—」）
   eq(pre + 'visitCycleCustomers', S.visitCycleCustomers, visited.filter(c => cycleGaps(c.v).gaps.length >= 1).length);
   eq(pre + 'visitCycleTouchUps（お直しの回数）', S.visitCycleTouchUps, visited.reduce((n, c) => n + cycleGaps(c.v).touchUps, 0));
 
