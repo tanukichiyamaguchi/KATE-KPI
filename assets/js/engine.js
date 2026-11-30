@@ -103,7 +103,7 @@
     var TAX_RATE = (options.taxRate != null && isFinite(options.taxRate)) ? options.taxRate : 0;
     function taxAdj(v) { return v == null ? v : (TAX_RATE ? v / (1 + TAX_RATE) : v); }
     // Normalize + enrich each record
-    var rows = raw.map(function (r) {
+    var rows = raw.map(function (r, idx) {
       var d = parseDate(r.date);
       return {
         status: r.status, staff: r.staff || '—', shimei: r.shimei,
@@ -123,7 +123,8 @@
         isWaiting: r.status === WAITING,
         isCancel: r.status in CANCELS,
         cancelType: CANCELS[r.status] || null,
-        _ord: 0
+        _ord: 0,
+        _i: idx   // データの中の順番（同じ日の行をまとめるときの並びの決め手）
       };
     }).filter(function (r) { return r.status; });
 
@@ -137,6 +138,60 @@
       r.isEffective = r.isVisited || r.isFuture;             // reservation-based valid
       r.isConfirmed = r.isVisited || r.isCancel;             // for cancel-rate denominators
     });
+
+    // ---- 来店の単位（オーナー確定・2026-11-30）---------------------------------
+    // 来店は「お客様×日」で数える。同じお客様・同じ日の会計済み（まつげとまゆげを別々に
+    // 予約した場合など）は、お店全体では1回の来店（金額は合算）。これからの予約（受付待ち・
+    // 基準日より後）も、同じお客様・同じ日なら1回の来店予定にまとめる（予約ベースの「何回目の
+    // 予約まで到達したか」が、来店したあとも同じ数え方になるように）。
+    // スタッフごとの数字では、担当したスタッフそれぞれに1回（売上はそれぞれの会計の金額のまま。
+    // 同じスタッフが同じ日に2件担当したら、そのスタッフに1回・金額は合算）。初回の来店を2人で
+    // 担当した新規のお客様は、2人とも「自分が初回を担当したお客様」に数える（firstVisitStaffs）。
+    // まとめるのは来店（会計済み）と、これからの予約だけ。キャンセル・基準日を過ぎた未処理の
+    // 受付待ち・日付の無い行は、予約の件数のまま1行ずつ残す。キャンセル率・経路別・人気メニューは
+    // 「予約（メニュー）の件数」の指標なので、まとめる前の行（resRows）で数える。
+    // 以下、rows ＝ お店全体の来店の単位、staffRows ＝ スタッフごとの来店の単位。
+    var resRows = rows;
+    function unitKey(r) { return r.custKey + '|' + r.date.getTime() + '|' + (r.isVisited ? 'v' : 'f'); }
+    function mergeRows(g) {
+      if (g.length === 1) return g[0];
+      // 代表の行＝開始時間がいちばん早い行（同じ・時刻が無いときはデータで先の行）。お客様・日付・
+      // 状態はどの行も同じ。時間帯ヒートマップはその日の最初の時刻（代表の行の時刻）で数える。
+      var parts = g.slice().sort(function (a, b) {
+        var as = a.start == null ? Infinity : a.start, bs = b.start == null ? Infinity : b.start;
+        return as !== bs ? as - bs : a._i - b._i;
+      });
+      var u = {};
+      for (var k in parts[0]) if (Object.prototype.hasOwnProperty.call(parts[0], k)) u[k] = parts[0][k];
+      function total(f) { return parts.reduce(function (s, r) { return s + r[f]; }, 0); }
+      u.kaikei = total('kaikei'); u.yoyaku = total('yoyaku'); u.planned = total('planned'); u.shohanAmt = total('shohanAmt');
+      var timed = parts.filter(function (r) { return r.dur != null; });
+      u.dur = timed.length ? timed.reduce(function (s, r) { return s + r.dur; }, 0) : null;   // 施術時間（分）の合計
+      u.hasRetail = parts.some(function (r) { return r.hasRetail; });
+      // クーポン: どれかの行で使っていれば「クーポンを使った来店」。初回のクーポン（firstCoupon）は代表の行から順に最初のもの
+      u.coupon = (parts.filter(function (r) { return r.coupon && String(r.coupon).trim(); })[0] || parts[0]).coupon;
+      u._parts = parts;   // まとめた元の行（担当スタッフ・メニューを見るとき用）
+      return u;
+    }
+    function groupUnits(src, byStaff) {
+      var groups = {}, list = [];
+      src.forEach(function (r) {
+        if (!(r.isEffective && r.date)) { list.push([r]); return; }   // 予約の件数のまま
+        var k = unitKey(r) + (byStaff ? '|' + r.staff : '');
+        if (!groups[k]) { groups[k] = []; list.push(groups[k]); }
+        groups[k].push(r);
+      });
+      return list.map(mergeRows);
+    }
+    function partsOf(r) { return r._parts || [r]; }
+    // その来店を担当したスタッフ（データの順・重複なし）
+    function staffsOf(r) {
+      var out = [];
+      partsOf(r).forEach(function (p) { if (out.indexOf(p.staff) === -1) out.push(p.staff); });
+      return out;
+    }
+    rows = groupUnits(resRows, false);            // お店全体: 来店（お客様×日）＋予約の件数のままの行
+    var staffRows = groupUnits(resRows, true);    // スタッフごと: 来店（お客様×日×担当）＋予約の件数のままの行
 
     // Analysis period from data (guard degenerate datasets with no parseable dates)
     var allDates = rows.filter(function (r) { return r.date; }).map(function (r) { return r.date; });
@@ -171,7 +226,9 @@
         firstEffMonth: firstEff ? firstEff.ym : null,
         firstVisitDate: firstVisit ? firstVisit.date : null,
         firstVisitMonth: firstVisit ? firstVisit.ym : null,
-        firstVisitStaff: firstVisit ? firstVisit.staff : (firstEff ? firstEff.staff : null),
+        // 初回の来店を担当したスタッフ（同じ日に2人で担当した初回は2人とも）。スタッフごとの
+        // 「初回を担当したお客様」（獲得・リピート率・固定化率・育てた常連）はこれで判定する。
+        firstVisitStaffs: firstVisit ? staffsOf(firstVisit) : [],
         firstVisitDow: firstVisit ? firstVisit.dow : null,
         firstCoupon: firstEff ? (firstEff.coupon || null) : null,
         hasAnyCancel: cancels.length > 0,
@@ -190,6 +247,11 @@
       byCust[c.key].filter(function (r) { return r.isEffective && r.date; }).sort(function (a, b) { return a.date - b.date; })
         .forEach(function (r, i) { r._ord = i + 1; });
     });
+    // スタッフごとの来店も、その日のお店全体の来店と同じ「何回目」（同じ日を2人で担当したら2人とも同じ回）
+    var unitByKey = {};
+    rows.forEach(function (u) { if (u.isEffective && u.date) unitByKey[unitKey(u)] = u; });
+    staffRows.forEach(function (r) { if (r.isEffective && r.date) r._ord = unitByKey[unitKey(r)]._ord; });
+    function firstBy(c, name) { return c.firstVisitStaffs.indexOf(name) !== -1; }
 
     // ---- Store: revenue & counts -------------------------------------------
     var visitedRows = rows.filter(function (r) { return r.isVisited; });
@@ -258,11 +320,11 @@
         visitCustomers: visitCustomers,
         buyingVisits: buyingVisits,
         customerRatio: visitCustomers ? buyers / visitCustomers : 0,   // 店販顧客比率（人ベース）
-        attachRate: vRows.length ? buyingVisits / vRows.length : 0,     // 店販付帯率（会計ベース）
+        attachRate: vRows.length ? buyingVisits / vRows.length : 0,     // 店販付帯率（来店ベース。同じ日の会計は1回の来店）
         hasAmount: hasAmount,
         amount: hasAmount ? amt : null,                                  // 店販金額
         revenueRatio: hasAmount && rev ? amt / rev : null,               // 店販売上比率
-        avgSpend: hasAmount && buyingVisits ? Math.round(amt / buyingVisits) : null  // 店販単価（会計ベース）
+        avgSpend: hasAmount && buyingVisits ? Math.round(amt / buyingVisits) : null  // 店販単価（店販のあった来店1回あたり）
       };
     }
     var retail = retailStats(visitedRows);
@@ -348,9 +410,9 @@
     // Also keep each customer's OWN median gap (for the M27 callback list below) —
     // a customer with only one visit ever has no gap of their own, so they fall
     // back to the store-wide median.
-    // 間隔は「別の日の来店」どうしで測る（0日の間隔は数えない）。同じ日に会計が2件
-    // ある方（まつげとまゆげを別々に予約した場合など）は、0日の間隔が入ると自分の
-    // 周期が0日になり、来店の翌日から「周期超過＝呼び戻し候補」になってしまうため。
+    // 間隔は「別の日の来店」どうしで測る（0日の間隔は数えない）。同じ日の会計は上の「来店の単位」で
+    // すでに1回の来店にまとめてあるので0日の間隔は出ないが、念のため 0日は数えない（0日が入ると
+    // 自分の周期が0日になり、来店の翌日から「周期超過＝呼び戻し候補」になってしまうため）。
     var gaps = [], custOwnCycle = {}, visitCycleCustomers = 0;
     visitedCusts.forEach(function (c) {
       var v = byCust[c.key].filter(function (r) { return r.isVisited && r.date; }).map(function (r) { return r.date; }).sort(function (a, b) { return a - b; });
@@ -362,7 +424,7 @@
     // 別の日に2回来店した方がまだいない（開店直後・連携したばかり）ときは、周期そのものが無い。
     // 0日として扱うと、全員が来店の翌日から「周期超過＝呼び戻し候補」になるため null にする。
     var visitCycleMedianDays = gaps.length ? median(gaps) : null;
-    // 自分の間隔が無い方（来店1回だけ・同じ日の2件だけ）の周期は、お店全体の中央値に最低30日を付けたもの。
+    // 自分の間隔が無い方（来店1回だけ。同じ日の2件も1回）の周期は、お店全体の中央値に最低30日を付けたもの。
     // 開店直後・連携直後は数人の短い間隔（3日後のお直しなど）だけで中央値が決まり、そのままだと
     // 来店して数日の方まで「周期超過＝呼び戻し候補」になるため（cohortFixMatureDays と同じ下限）。
     // お店全体の中央値そのもの（visitCycleMedianDays・画面の来店周期）は下限を付けずにそのまま出す。
@@ -376,9 +438,10 @@
     // ---- Cancellation (HOT PEPPER Beauty excluded per store policy) ----------
     // The salon can't control HPB-side cancellations, so HPB reservations are
     // excluded from every cancellation-rate numerator AND denominator.
-    var confirmed = rows.filter(function (r) { return r.isConfirmed && !isHPB(r); });
+    // キャンセル率は「予約の件数」の指標なので、来店にまとめる前の予約の行（resRows）で数える。
+    var confirmed = resRows.filter(function (r) { return r.isConfirmed && !isHPB(r); });
     var cancelCounts = { salon: 0, customer: 0, noShow: 0 };
-    rows.forEach(function (r) { if (r.cancelType && !isHPB(r)) cancelCounts[r.cancelType]++; });
+    resRows.forEach(function (r) { if (r.cancelType && !isHPB(r)) cancelCounts[r.cancelType]++; });
     var totalCancel = cancelCounts.salon + cancelCounts.customer + cancelCounts.noShow;
     var firstNoVisit = customers.filter(function (c) { return !c.hasVisit && byCust[c.key].some(function (r) { return r.isCancel; }); }).length;
     var cancel = {
@@ -391,11 +454,12 @@
       firstNoVisit: firstNoVisit,
       // POS/会計明細 sources record only completed checkouts — no cancellation or
       // upcoming-reservation rows — so a 0% rate there means "not tracked", not "zero".
-      hasInfo: rows.some(function (r) { return r.isCancel || r.isWaiting; })
+      hasInfo: resRows.some(function (r) { return r.isCancel || r.isWaiting; })
     };
 
     // ---- Route analysis -----------------------------------------------------
-    var byRoute = groupBy(rows, function (r) { return r.route; });
+    // 経路別は予約の件数とキャンセル率なので、まとめる前の予約の行で数える。
+    var byRoute = groupBy(resRows, function (r) { return r.route; });
     var route = Object.keys(byRoute).map(function (name) {
       var rr = byRoute[name];
       var eff = rr.filter(function (r) { return r.isEffective; }).length;
@@ -424,8 +488,10 @@
       var mrows = rows.filter(function (r) { return r.ym === mo; });
       var vis = mrows.filter(function (r) { return r.isVisited; });
       var fut = mrows.filter(function (r) { return r.isFuture; });
-      var conf = mrows.filter(function (r) { return r.isConfirmed && !isHPB(r); });
-      var canc = mrows.filter(function (r) { return r.isCancel && !isHPB(r); });
+      // キャンセル率は予約の件数で（来店にまとめる前の行）
+      var mres = resRows.filter(function (r) { return r.ym === mo; });
+      var conf = mres.filter(function (r) { return r.isConfirmed && !isHPB(r); });
+      var canc = mres.filter(function (r) { return r.isCancel && !isHPB(r); });
       var revActual = vis.reduce(function (s, r) { return s + r.kaikei; }, 0);
       var revExpected = fut.reduce(function (s, r) { return s + r.yoyaku; }, 0);
       var res = vis.length + fut.length;
@@ -434,7 +500,7 @@
         m: mo, res: res, actual: vis.length, exp: fut.length, rev: revActual + revExpected,
         revActual: revActual, revExpected: revExpected,
         spend: res ? Math.round((revActual + revExpected) / res) : 0,   // 予約ベース客単価（元ワークブック準拠・0予約月は0＝スパークライン安全）
-        // 実績客単価＝会計済み売上 ÷ 来店件数（見込みを含まない）。来店0件の月は
+        // 実績客単価＝会計済み売上 ÷ 来店数（お客様×日。見込みを含まない）。来店0件の月は
         // 「測定不能」＝null にして、推移グラフで¥0に落とさずギャップにする。
         spendActual: vis.length ? Math.round(revActual / vis.length) : null,
         new: newByMonth[mo] || 0,
@@ -447,7 +513,7 @@
     });
 
     // ---- 直近30日の日次売上（お店タブ・会計済み実績）---------------------------
-    // asOf を最終日として過去30日ぶんの「会計済み売上（実績）」と客数（会計件数）を
+    // asOf を最終日として過去30日ぶんの「会計済み売上（実績）」と客数（来店数＝お客様×日）を
     // 日別に。受付待ちの見込みは含めない＝確定した実績カレンダー。金額は r.kaikei が
     // 税抜/税込設定を織り込み済みなので、上位の税設定にそのまま追従する。
     var dailyMap = {};
@@ -617,7 +683,7 @@
       });
       return {
         rev: rev, visits: vis.length,
-        spend: vis.length ? Math.round(rev / vis.length) : null,     // 実績客単価（会計済み売上 ÷ 来店件数）
+        spend: vis.length ? Math.round(rev / vis.length) : null,     // 実績客単価（会計済み売上 ÷ 来店数）
         newVisits: newV,                                             // 新規（その顧客の1回目の来店）
         nextNum: nextN, nextDen: nextD,
         nextRate: nextD ? nextN / nextD : null,                      // 次回予約取得率（全体の定義と同じ）
@@ -625,11 +691,14 @@
         retail: retailAmt, bizDays: Object.keys(days).length         // 店販売上・営業日数（会計のあった日）
       };
     }
-    function monthToDate(match) {
-      var curVis = visitedRows.filter(function (r) { return r.date && r.ym === currentYm && match(r); });
-      var prevAll = visitedRows.filter(function (r) { return r.date && r.ym === prevYm && match(r); });
+    // vRows・fRows: 来店・これからの予約の単位。お店全体は visitedRows・futureRows（お客様×日）、
+    // スタッフは staffVisited・staffFuture（お客様×日×担当）を渡す。
+    function monthToDate(match, vRows, fRows) {
+      vRows = vRows || visitedRows; fRows = fRows || futureRows;
+      var curVis = vRows.filter(function (r) { return r.date && r.ym === currentYm && match(r); });
+      var prevAll = vRows.filter(function (r) { return r.date && r.ym === prevYm && match(r); });
       var prevSame = prevAll.filter(function (r) { return r.date.getDate() <= prevCut; });
-      var fut = futureRows.filter(function (r) { return r.date && r.ym === currentYm && match(r); });
+      var fut = fRows.filter(function (r) { return r.date && r.ym === currentYm && match(r); });
       // 日別の累計（グラフ用）。cur＝実績の累計（基準日まで・以降は null）、
       // withBooked＝実績＋受付待ちの予約の累計（月末まで）、prev＝先月の実績の累計。
       var curByDay = {}, bookByDay = {}, prevByDay = {};
@@ -667,9 +736,10 @@
     //  ・last3 ＝ 今月を含まない確定3ヶ月（お店の「月ごとの数字」と同じ）。「/月」は来店のあった月数で割る
     //  ・prev  ＝ 先月（確定）
     //  ・cur   ＝ 今月の1日〜基準日（集計途中）
-    function periodSummary(match) {
+    function periodSummary(match, vRows) {
+      vRows = vRows || visitedRows;   // スタッフは staffVisited（お客様×日×担当）
       function agg(monthList) {
-        var vis = visitedRows.filter(function (r) { return r.date && monthList.indexOf(r.ym) !== -1 && match(r); });
+        var vis = vRows.filter(function (r) { return r.date && monthList.indexOf(r.ym) !== -1 && match(r); });
         var s = sliceStats(vis);
         var mCount = uniqCount(vis, function (r) { return r.ym; });
         s.months = mCount;
@@ -711,19 +781,24 @@
     });
 
     // ---- Staff --------------------------------------------------------------
-    var staffNames = Object.keys(groupBy(rows.filter(function (r) { return r.staff && r.staff !== '—'; }), function (r) { return r.staff; }));
+    // スタッフの一覧は予約の行から（同じ日を2人で担当した来店の、2人目のスタッフも落とさない）
+    var staffNames = Object.keys(groupBy(resRows.filter(function (r) { return r.staff && r.staff !== '—'; }), function (r) { return r.staff; }));
+    // スタッフごとの来店・これからの予約（お客様×日×担当。同じ日を2人で担当したら2人それぞれに1回）
+    var staffVisited = staffRows.filter(function (r) { return r.isVisited; });
+    var staffFuture = staffRows.filter(function (r) { return r.isFuture; });
     function staffMonthly(name) {
       return months.map(function (mo) {
-        var mr = rows.filter(function (r) { return r.staff === name && r.ym === mo; });
-        var vis = mr.filter(function (r) { return r.isVisited; });
-        var fut = mr.filter(function (r) { return r.isFuture; });
+        var vis = staffVisited.filter(function (r) { return r.staff === name && r.ym === mo; });
+        var fut = staffFuture.filter(function (r) { return r.staff === name && r.ym === mo; });
+        // キャンセル率は予約の件数で（来店にまとめる前の行）
+        var mr = resRows.filter(function (r) { return r.staff === name && r.ym === mo; });
         var conf = mr.filter(function (r) { return r.isConfirmed; });
         var canc = mr.filter(function (r) { return r.isCancel && !isHPB(r) && r.custKey && custHasVisit(r.custKey); });
         var confVisitors = conf.filter(function (r) { return (r.isVisited || custHasVisit(r.custKey)) && !isHPB(r); });
         var revActual = vis.reduce(function (s, r) { return s + r.kaikei; }, 0);
         var rev = revActual + fut.reduce(function (s, r) { return s + r.yoyaku; }, 0);
         var res = vis.length + fut.length;
-        var newN = customers.filter(function (c) { return c.firstVisitStaff === name && c.firstVisitMonth === mo; }).length;
+        var newN = customers.filter(function (c) { return firstBy(c, name) && c.firstVisitMonth === mo; }).length;
         var nextCnt = vis.filter(function (r) { return r.date && visitGotNext(r); }).length;
         var vis2 = vis.filter(function (r) { return r._ord === 2; });
         var next2 = vis2.filter(function (r) { return visitGotNext(r); }).length;
@@ -786,7 +861,7 @@
       // `acqAll` is the headline "獲得顧客" count (never right-censored); `acqMature`
       // is the 45-day-matured subset still used for the "成熟母数" stat and the
       // 次の一手 sample-size gate below (unrelated to reach()).
-      var acqAll = customers.filter(function (c) { return c.firstVisitStaff === name && c.hasVisit; });
+      var acqAll = customers.filter(function (c) { return firstBy(c, name) && c.hasVisit; });
       var acqMature = acqAll.filter(custMature);
       // リピート率（2回到達）・固定化率（3回目到達）の母数：
       // 直近3ヶ月（今月を含まない確定3ヶ月）にこのスタッフが初回担当した顧客の
@@ -837,7 +912,7 @@
       // スタッフ比較表（vsMetrics）専用：直近3ヶ月（今月を含まない確定3ヶ月）限定の
       // プール平均。全期間平均の avg とは別に持たせる。
       var activeRecent = active.filter(function (r) { return last3Months.indexOf(r.m) !== -1; });
-      var staffVis = rows.filter(function (r) { return r.staff === name && r.isVisited; });
+      var staffVis = staffVisited.filter(function (r) { return r.staff === name; });
       var staffVisRecent = staffVis.filter(function (r) { return last3Months.indexOf(r.ym) !== -1; });
       var spendRecent = poolSum(activeRecent, 'rev', 'res');
       var nextRecent = poolSum(activeRecent, 'nextCnt', 'visN', 'nextRes');
@@ -863,7 +938,7 @@
       var comp = mrows.map(function (r) {
         var mo = r.m;
         var vc = { 1: 0, 2: 0, 3: 0, 4: 0 }, pc = { 1: 0, 2: 0, 3: 0, 4: 0 };
-        rows.filter(function (x) { return x.staff === name && x.ym === mo && x.isEffective && x.date; }).forEach(function (x) {
+        staffRows.filter(function (x) { return x.staff === name && x.ym === mo && x.isEffective && x.date; }).forEach(function (x) {
           var counts = x.isVisited ? vc : pc;
           counts[Math.min(4, Math.max(1, x._ord || 1))]++;
         });
@@ -938,14 +1013,14 @@
       // 分子（Fvis>=2 かつ Fres>=3）と同じ基準。以前は Fres>=3 だけで数えていたため、
       // 1回来店して予約が2件入っているだけの方まで「常連」に数えていた。
       // キャリア累計なので、直近3ヶ月に限らず全期間で数える。
-      var regulars3 = visitedCusts.filter(function (c) { return c.firstVisitStaff === name && c.Fvis >= 2 && c.Fres >= 3; }).length;
+      var regulars3 = visitedCusts.filter(function (c) { return firstBy(c, name) && c.Fvis >= 2 && c.Fres >= 3; }).length;
 
       // 月別リピート率・固定化率の推移（獲得月コホート）。その月にこのスタッフが
       // 初回担当した顧客を母数に、リピート率＝2回目予約到達(Fres>=2)の割合、
       // 固定化率＝実来店2回目(Fvis>=2)のうち3回目予約確保(Fres>=3)の割合。店舗全体の
       // リピート率/固定化率と同一定義。直近の獲得月は右打ち切りで低めに出る。
       var repeatFixMonthly = months.map(function (mo) {
-        var cohort = customers.filter(function (c) { return c.firstVisitStaff === name && c.firstVisitMonth === mo; });
+        var cohort = customers.filter(function (c) { return firstBy(c, name) && c.firstVisitMonth === mo; });
         var n = cohort.length;
         // リピート率＝予約ベース（分子 Fres>=2。予約一覧で即判定できるため、
         // 集計途中の当月も隠さず表示し、UI側で「※」を付ける）。
@@ -1017,8 +1092,8 @@
         growthFocus: growthFocus,
         // ホーム・スタッフ画面用: 今月（月初〜基準日）と先月の同じ時期／先月の比較、
         // 期間ごとの数字（直近3ヶ月・先月・今月）。店舗全体の store.month / store.periods と同じ定義。
-        month: monthToDate(function (r) { return r.staff === name; }),
-        periods: periodSummary(function (r) { return r.staff === name; })
+        month: monthToDate(function (r) { return r.staff === name; }, staffVisited, staffFuture),
+        periods: periodSummary(function (r) { return r.staff === name; }, staffVisited)
       };
     });
 
@@ -1058,14 +1133,17 @@
     }).sort(function (a, b) { return b.n - a.n; }).slice(0, 12);
 
     // ---- Trend: 人気メニュー・クーポン依存度 (M20 準備) -------------------------
-    var byMenu = groupBy(visitedRows.filter(function (r) { return r.menu; }), function (r) { return r.menu; });
+    // 人気メニューはメニュー（予約）の件数なので、来店にまとめる前の会計済みの行で数える
+    var byMenu = groupBy(resRows.filter(function (r) { return r.isVisited && r.menu; }), function (r) { return r.menu; });
     var menuTop = Object.keys(byMenu).map(function (name) {
       var g = byMenu[name];
       return { menu: name, n: g.length, amount: g.reduce(function (s, r) { return s + r.kaikei; }, 0) };
     }).sort(function (a, b) { return b.n - a.n; }).slice(0, 8);
-    var nextResMenuVisits = visitedRows.filter(function (r) { return r.menu && r.menu.indexOf('次回予約') !== -1; }).length;
+    // 来店のうちの割合。同じ日にまとめた来店は、どれかの予約のメニュー・クーポンに当てはまれば数える
+    function anyPart(r, f) { return partsOf(r).some(f); }
+    var nextResMenuVisits = visitedRows.filter(function (r) { return anyPart(r, function (p) { return p.menu && p.menu.indexOf('次回予約') !== -1; }); }).length;
     var nextResMenuRatio = visitedRows.length ? nextResMenuVisits / visitedRows.length : null;
-    var couponedVisits = visitedRows.filter(function (r) { return r.coupon && String(r.coupon).trim(); }).length;
+    var couponedVisits = visitedRows.filter(function (r) { return anyPart(r, function (p) { return p.coupon && String(p.coupon).trim(); }); }).length;
     var couponRatio = visitedRows.length ? couponedVisits / visitedRows.length : null;
 
     // ---- 施術/店販 月次金額分解 (M20) ------------------------------------------
@@ -1158,8 +1236,8 @@
         asOf: ym(asOf) === null ? null : ym(asOf) + '-' + String(asOf.getDate()).padStart(2, '0'),
         periodStart: months[0], periodEnd: months[months.length - 1],
         months: months, staffNames: staffNames,
-        totalRows: rows.length,
-        undatedRows: rows.filter(function (r) { return !r.date; }).length,   // rows whose 来店日 couldn't be parsed
+        totalRows: resRows.length,   // 読み込んだ予約（行）の件数（来店にまとめる前）
+        undatedRows: resRows.filter(function (r) { return !r.date; }).length,   // rows whose 来店日 couldn't be parsed
         completedOnly: !hasFuture,   // 会計明細など、これからの予約が無い（＝直近月は打ち切り）
         // 予約の状態（受付待ち・キャンセル）の行がデータにあるか。false＝会計明細だけ
         // （予約そのものが記録されていない）。completedOnly だが true の場合は、予約データは
@@ -1173,7 +1251,7 @@
       store: {
         revenueTotal: revenueActual + revenueExpected, revenueActual: revenueActual, revenueExpected: revenueExpected,
         effectiveReservations: effectiveReservations, actualVisits: actualVisits, expectedFuture: expectedFuture,
-        staleExcluded: rows.filter(function (r) { return r.isStale; }).length,
+        staleExcluded: resRows.filter(function (r) { return r.isStale; }).length,
         avgSpendReservation: effectiveReservations ? Math.round((revenueActual + revenueExpected) / effectiveReservations) : 0,
         avgSpendActual: Math.round(avgSpendActual),
         customers: baseN,
