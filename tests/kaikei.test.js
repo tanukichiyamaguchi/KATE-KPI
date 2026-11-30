@@ -1347,7 +1347,8 @@ h('■ Fixture GG2: 別の日に2回来店した方がいない → 周期なし
 // ============================================================================
 // Fixture GG3 — 別の日に2回来店した方が1人だけ（3日後のお直し）: 1回だけの方の周期は最低30日
 // ============================================================================
-// GG2 と同じ U1（7/1 に2件・同じ日）・U2（7/2）・U3（7/10）に、V（7/14 → 7/17、3日後にもう一度来店）を足す。基準日 7/20。
+// GG2 と同じ U1（7/1 に2件・同じ日）・U2（7/2）・U3（7/10）に、V（7/14 → 7/17、3日後にもう一度来店・有料 3,000円）を足す。基準日 7/20。
+// （3日後の来店が会計0円なら「お直し」として周期に入れない → Fixture TU。ここでは有料の短い再来店を確かめる）
 // お店全体の間隔は V の [3] だけ → 中央値 3日（画面の来店周期はこの値のまま）、別の日に2回来店した方は V の1人
 // （U1 の同じ日の2件は数えない）。自分の間隔が無い U1・U2・U3 の周期は「お店全体の中央値（最低30日）」
 // ＝ max(3, 30) ＝ 30日 → 30×1.5 ＝ 45日を超えた方だけ周期超過: U1 は19日・U2 は18日・U3 は10日 → 誰も超えない。
@@ -1361,7 +1362,7 @@ h('■ Fixture GG3: 別の日に2回来店した方が1人（3日後）→ 1回�
     rec({ staff: 'A', custKey: 'U2', name: 'U2', date: '2026-07-02', kaikeiTotal: 5000 }),
     rec({ staff: 'A', custKey: 'U3', name: 'U3', date: '2026-07-10', kaikeiTotal: 5000 }),
     rec({ staff: 'A', custKey: 'V', name: 'V', date: '2026-07-14', kaikeiTotal: 5000 }),
-    rec({ staff: 'A', custKey: 'V', name: 'V', date: '2026-07-17', kaikeiTotal: 0 })
+    rec({ staff: 'A', custKey: 'V', name: 'V', date: '2026-07-17', kaikeiTotal: 3000 })
   ];
   const R = engine.compute(rows, { asOf: '2026-07-20' });
   const byKey = {}; R.rfm.customers.forEach(function (c) { byKey[c.name] = c; });
@@ -1866,6 +1867,50 @@ h('■ Fixture SD2: 2人で初回を担当した方のその後・予約の件�
   check('経路「電話」のキャンセル率 3/9', S.route[0].cancel, 3 / 9);
   // 同じ日の来店（スタッフごと）: A の6月は W1 の6/15（2行で1回 7,000）と V2（4,000）
   same('A の6月の来店・実績', [st.A.monthly[1].actual, st.A.monthly[1].revActual], [2, 11000]);
+}
+
+// ============================================================================
+// Fixture TU — お直し（前の来店から10日以内で、会計が0円の来店）は来店周期に入れない（オーナー確定・2026-11-30）
+// ============================================================================
+// お直しの日は周期の起点にせず、次の来店までの間隔はお直しの前の来店から測る。来店数・最終来店日（R）・RFM の F には
+// 来店として数える。同じ日の会計は合算してから0円かを見る。基準日 7/20（R＝基準日−最終来店日）。
+//  T1: 5/01 有料・5/06 0円（5日後＝お直し）・6/10 有料 → 間隔 [40]（5/01→6/10）、周期40。R＝40 ≤ 60 → 呼び戻さない
+//  T2: 5/01 有料・5/04 有料（3日後でも有料はお直しでない）→ [3]、周期3。R＝77 > 4.5 → 呼び戻し
+//  T3: 5/01 有料・5/12 0円（11日後＝10日を超えるのでお直しでない）→ [11]、周期11。R＝69 > 16.5 → 呼び戻し
+//  T4: 5/01 有料・5/11 0円（ちょうど10日後＝お直し）→ 間隔なし → 周期はお店全体の中央値（最低30日）＝30。R＝70（お直しの日から）> 45 → 呼び戻し
+//  T5: 4/01 有料・4/05 0円（お直し）・4/12 0円（前の来店 4/05 から7日＝お直し）・5/20 有料 → [49]（4/01→5/20）、周期49。
+//      来店は4回（RFM の F＝4）。R＝61 ≤ 73.5 → 呼び戻さない
+//  T6: 5/01 有料・5/06 に 0円 と 2,000円（同じ日は合算して2,000円＝お直しでない）→ [5]、周期5。R＝75 > 7.5 → 呼び戻し
+//  T7: 6/20 有料・6/25 0円（お直し）・7/30 受付待ち → 間隔なし → 周期30。R＝25 ≤ 45、予約もあり → 呼び戻さない
+// お店全体の間隔 [3, 5, 11, 40, 49] → 中央値11日、周期のある方5人、お直し5回（T1・T4・T5×2・T7）、呼び戻し候補4人（T2・T3・T4・T6）。
+// （お直しを周期に入れていたときは、間隔 [3,4,5,5,5,7,10,11,35,38] の中央値6日・7人、T1 の周期20・T4 は10・T5 は7で、
+//   呼び戻し候補は T7 以外の6人、周期超過で予約ありが T7 の1人だった）
+h('■ Fixture TU: お直し（前の来店から10日以内・会計0円）は来店周期に入れない');
+{
+  const V = (o) => rec(Object.assign({ staff: 'A', name: o.custKey, route: '直接来店' }, o));
+  const rows = [
+    V({ custKey: 'T1', date: '2026-05-01', kaikeiTotal: 6000 }), V({ custKey: 'T1', date: '2026-05-06', kaikeiTotal: 0 }), V({ custKey: 'T1', date: '2026-06-10', kaikeiTotal: 6000 }),
+    V({ custKey: 'T2', date: '2026-05-01', kaikeiTotal: 5000 }), V({ custKey: 'T2', date: '2026-05-04', kaikeiTotal: 3000 }),
+    V({ custKey: 'T3', date: '2026-05-01', kaikeiTotal: 5000 }), V({ custKey: 'T3', date: '2026-05-12', kaikeiTotal: 0 }),
+    V({ custKey: 'T4', date: '2026-05-01', kaikeiTotal: 5000 }), V({ custKey: 'T4', date: '2026-05-11', kaikeiTotal: 0 }),
+    V({ custKey: 'T5', date: '2026-04-01', kaikeiTotal: 5000 }), V({ custKey: 'T5', date: '2026-04-05', kaikeiTotal: 0 }),
+    V({ custKey: 'T5', date: '2026-04-12', kaikeiTotal: 0 }), V({ custKey: 'T5', date: '2026-05-20', kaikeiTotal: 5000 }),
+    V({ custKey: 'T6', date: '2026-05-01', kaikeiTotal: 5000 }), V({ custKey: 'T6', date: '2026-05-06', kaikeiTotal: 0 }), V({ custKey: 'T6', date: '2026-05-06', kaikeiTotal: 2000 }),
+    V({ custKey: 'T7', date: '2026-06-20', kaikeiTotal: 5000 }), V({ custKey: 'T7', date: '2026-06-25', kaikeiTotal: 0 }),
+    V({ status: '受付待ち', custKey: 'T7', date: '2026-07-30', yoyakuTotal: 5000 })
+  ];
+  const R = engine.compute(rows, { asOf: '2026-07-20' });
+  const S = R.store;
+  const same = (label, got, want) => check(label + ' ' + JSON.stringify(got), JSON.stringify(got) === JSON.stringify(want) ? 1 : 0, 1);
+  const c = {}; R.rfm.customers.forEach(function (x) { c[x.name] = x; });
+  check('お店全体の来店周期 [3,5,11,40,49] の中央値11日（お直しを入れると6日）', S.visitCycleMedianDays, 11);
+  check('周期のある方（お直しを除いて別の日に2回来店）5人', S.visitCycleCustomers, 5);
+  check('お直しの回数 5回（T1・T4・T5×2・T7）', S.visitCycleTouchUps, 5);
+  same('本人の周期 T1〜T7', ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'].map(function (k) { return c[k].ownCycle; }), [40, 3, 11, 30, 49, 5, 30]);
+  same('呼び戻し候補 T1〜T7', ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'].map(function (k) { return c[k].callback; }), [false, true, true, true, false, true, false]);
+  same('呼び戻し候補 4人・周期超過で予約あり 0人', [R.rfm.callbackCount, R.rfm.overdueWithBooking], [4, 0]);
+  same('お直しも来店として数える（来店17回・T5 の F は4回）', [S.actualVisits, c.T5.F], [17, 4]);
+  check('最終来店日はお直しの日（T4 の R＝70日）', c.T4.daysSince, 70);
 }
 
 console.log(`\n\x1b[1mSUMMARY\x1b[0m  \x1b[32m${pass} pass\x1b[0m · \x1b[31m${fail} fail\x1b[0m`);

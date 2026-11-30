@@ -413,13 +413,22 @@
     // 間隔は「別の日の来店」どうしで測る（0日の間隔は数えない）。同じ日の会計は上の「来店の単位」で
     // すでに1回の来店にまとめてあるので0日の間隔は出ないが、念のため 0日は数えない（0日が入ると
     // 自分の周期が0日になり、来店の翌日から「周期超過＝呼び戻し候補」になってしまうため）。
-    var gaps = [], custOwnCycle = {}, visitCycleCustomers = 0;
+    // お直し（オーナー確定・2026-11-30）：前の来店から10日以内で、会計が0円の来店（同じ日の会計は合算して0円）。
+    // 来店周期の計算では、お直しの日を周期の起点にせず、次の来店までの間隔はお直しの前の来店から測る
+    // （お直しは前回の施術の続き）。例：5/1 有料・5/6 お直し・6/10 有料 → 間隔は 5/1→6/10 の40日（5日と35日にしない）。
+    // 来店数・最終来店日（R）・RFM の F には、これまでどおり来店として数える（売上0円の会計済みも来店・オーナー確定）。
+    var TOUCHUP_MAX_DAYS = 10;
+    var gaps = [], custOwnCycle = {}, visitCycleCustomers = 0, touchUps = 0;
     visitedCusts.forEach(function (c) {
-      var v = byCust[c.key].filter(function (r) { return r.isVisited && r.date; }).map(function (r) { return r.date; }).sort(function (a, b) { return a - b; });
-      var ownGaps = [];
-      for (var i = 1; i < v.length; i++) { var g = dayDiff(v[i], v[i - 1]); if (g > 0) { gaps.push(g); ownGaps.push(g); } }
+      var v = byCust[c.key].filter(function (r) { return r.isVisited && r.date; }).sort(function (a, b) { return a.date - b.date; });
+      var ownGaps = [], base = null, prev = null;   // base＝周期の起点（お直しでない直前の来店）、prev＝直前の来店
+      v.forEach(function (r) {
+        if (prev && dayDiff(r.date, prev.date) <= TOUCHUP_MAX_DAYS && r.kaikei === 0) { touchUps++; prev = r; return; }   // お直し
+        if (base) { var g = dayDiff(r.date, base.date); if (g > 0) { gaps.push(g); ownGaps.push(g); } }
+        base = r; prev = r;
+      });
       custOwnCycle[c.key] = ownGaps.length ? median(ownGaps) : null;
-      if (ownGaps.length) visitCycleCustomers++;   // 別の日に2回以上来店した方（周期の中央値の元になった人数）
+      if (ownGaps.length) visitCycleCustomers++;   // 別の日に2回以上来店した方（お直しを除く。周期の中央値の元になった人数）
     });
     // 別の日に2回来店した方がまだいない（開店直後・連携したばかり）ときは、周期そのものが無い。
     // 0日として扱うと、全員が来店の翌日から「周期超過＝呼び戻し候補」になるため null にする。
@@ -1257,7 +1266,8 @@
         customers: baseN,
         repeatRate: round(repeatRate * 100, 1), fixationRate: round(fixationRate * 100, 1),
         nextReserveRate: nextReserveRate == null ? null : round(nextReserveRate * 100, 1), visitCycleMedianDays: visitCycleMedianDays,
-        visitCycleCustomers: visitCycleCustomers,   // 別の日に2回以上来店した方の人数（来店周期の中央値の母数）
+        visitCycleCustomers: visitCycleCustomers,   // 別の日に2回以上来店した方の人数（お直しを除く。来店周期の中央値の母数）
+        visitCycleTouchUps: touchUps,               // 来店周期に入れなかったお直し（前の来店から10日以内・会計0円）の回数
         // 分母・分子（UI 明示用）: リピート率 = 2回予約到達 ÷ 来店客、固定化率 =
         // 実来店2回目&3回予約 ÷ 実来店2回目、次回予約取得率 = 次回確保来店 ÷ 来店。
         repeatNumer: funnel[1] ? funnel[1].people : 0, repeatDenom: baseN,

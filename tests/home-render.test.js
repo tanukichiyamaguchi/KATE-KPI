@@ -604,11 +604,12 @@ async function dowTouchDrag(page, cdp, day, dy) {
     await o.ctx.close();
   }
 
-  console.log('\n\x1b[1m■ 予約データ（3月17日から）: 来店周期の中央値 37.5日 は、どこでも 37.5日（丸めない）\x1b[0m');
+  console.log('\n\x1b[1m■ 予約データ（3月28日から）: 来店周期の中央値 37.5日 は、どこでも 37.5日（丸めない）\x1b[0m');
   {
-    // サンプルを 2026-03-17 からにすると、別の日に2回来店した方は96人、間隔の中央値は 37.5日（間隔の数が偶数で、
+    // サンプルを 2026-03-28 からにすると、別の日に2回来店した方（お直しを除く）は88人、間隔の中央値は 37.5日（間隔の数が偶数で、
     // 真ん中の2つが 37日 と 38日）。以前はお店・顧客のカードで丸めて「38日」、定着のカードでは「37.5日」と、同じ数字が2通りに出ていた
-    const rows = sampleRows().filter(function (r) { return r.date >= '2026-03-17'; });
+    // （以前の切り出し日 3/17 は、お直し（前の来店から10日以内・会計0円）を来店周期に入れなくなって中央値が 38日 になったため変えた）
+    const rows = sampleRows().filter(function (r) { return r.date >= '2026-03-28'; });
     const o = await open(browser, { me: 'momo', data: recordsCsv(rows), noTargets: true });
     const p = o.page;
     await p.evaluate(function () { location.hash = '#overview'; });
