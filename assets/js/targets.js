@@ -131,14 +131,23 @@
   var NOTE_RE = /[（(][^）)]*[）)]/g;                          // （税抜）（指名）などの括弧書き
   var TAX_NOTE_RE = /[（(](税込み?|税抜き?|税別)[）)]/g;         // 税の注記だけの括弧書き
   var TAX_WORD_RE = /(税込み?|税抜き?|税別)/g;
-  var UNIT_NOTE_RE = /[（(](万円|千円|円)[）)]/g;                 // 金額の単位の括弧書き
+  // 金額の単位の括弧書き（「（万円）」「（単位：万円）」「（税込・万円）」「（万）」など）→ 倍率。単位の注記でなければ null
+  var UNIT_MUL = { '円': 1, '万円': 10000, '万': 10000, '千円': 1000, '千': 1000, '百万円': 1000000, '百万': 1000000 };
+  function noteUnit(note) {
+    var t = String(note).replace(/^[（(]|[）)]$/g, '').replace(TAX_WORD_RE, '').replace(/単位/g, '').replace(/[・･\/／、,，:：;；=＝]/g, '');
+    return Object.prototype.hasOwnProperty.call(UNIT_MUL, t) ? UNIT_MUL[t] : null;
+  }
+  // 実績・前年・参考などの括弧書き（「お店（実績）」「momo（前年）」「売上目標（前年）」）。目標ではない参考の列
+  var REF_NOTE_RE = /[（(][^）)]*(実績|前年|昨年|去年|前期|昨対|前月|先月|参考|見込|予測|着地)[^）)]*[）)]/;
+  // 「目標」の見出しに付く期間の括弧書き（「目標（月間）」）
+  var PERIOD_NOTE_RE = /[（(](月間|月|今月|月次|月ごと|毎月)[）)]/g;
   // 「目標」の見出しに付く「誰の目標か」の括弧書き（「目標（お店）」「売上目標（全体）」「目標（売上）」）。
   // 「（合計）」はスタッフの目標を足した確認用の列と同じ扱い（お店の列が別にあれば使わない）。
   var SHOP_NOTE_RE = /[（(](お店|店舗|店|全体|店舗全体|お店全体|全店|売上)[）)]/g;
   var SUM_NOTE_RE = /[（(](合計|お店合計|店舗合計)[）)]/g;
   var TAX_TAIL_RE = /(税込み?|税抜き?|税別)$/;
   var LEAD_NOTE_RE = /^([（(][^）)]*[）)]|税込み?|税抜き?|税別)+/;   // 名前の前に付いた注記（「(担当)momo」「税込momo」）
-  var STAFF_SUFFIX_RE = /^(さん)?(の)?(売上)?(目標)?(金額)?$/;  // スタッフ名のあとに付けてよい語（この順）
+  var STAFF_SUFFIX_RE = /^(さん)?(の)?(月間)?(売上)?(目標)?(金額|額)?$/;  // スタッフ名のあとに付けてよい語（この順）
   var SUMMARY_ROW_RE = /^(合計|小計|総計|計|平均|累計)$/;       // 月の欄がこれの行は集計行（月の行ではない）
 
   // スタッフ名 → 照合用のキー（全角半角・空白・大文字小文字をそろえる）。名前は削らない。
@@ -177,22 +186,38 @@
     var raw = compact(label);
     if (!raw || raw === 'データ更新日時') return null;
     var taxIncl = /税込/.test(raw);
-    var unit = /[（(]万円[）)]/.test(raw) ? 10000 : /[（(]千円[）)]/.test(raw) ? 1000 : 1;
+    var lower = raw.toLowerCase(), notes = raw.match(NOTE_RE) || [];
+    var unknown = function () { return { key: 'unknown', name: raw.replace(NOTE_RE, '').replace(TAX_WORD_RE, '') || raw, taxIncl: taxIncl, label: norm(label) }; };
+    // スタッフ名そのもの（括弧書きを含む名前「momo(参考)」など）の列は、注記の判定より先にスタッフの列とする
+    var noTaxLower = lower.replace(TAX_NOTE_RE, '').replace(TAX_TAIL_RE, '');
+    var exactStaff = staff.some(function (st) { return st.key === lower || st.key === noTaxLower; });
+    // 実績・前年・参考の列は、お店・スタッフ・「目標」のどの見出しでも目標として読まない（使わない列として知らせる）
+    if (!exactStaff && REF_NOTE_RE.test(raw)) return unknown();
+    // 単位: 括弧書きのうち単位として読めるもの（最初の1つ）。「円」を含むのに単位として読めない括弧書きは、
+    // 金額の読み方が分からないので使わない（円として読むと 120万円 を 120円 と取り違える）
+    var unit = 1;
+    for (var ni = 0; ni < notes.length; ni++) {
+      var nu = noteUnit(notes[ni]);
+      if (nu != null) { unit = nu; break; }
+      if (!exactStaff && /円/.test(notes[ni])) return unknown();
+    }
     var withUnit = function (o) { if (unit !== 1) o.unit = unit; return o; };
-    var who = matchStaff(raw.toLowerCase(), staff);
+    var who = matchStaff(lower, staff);
     if (who != null) return withUnit({ key: 'staff', name: who, taxIncl: taxIncl, label: norm(label) });
     // スタッフ名に当てはまらない見出しは、注記と「の売上目標」などを除いて、お店の列か判定する
     var core = raw.replace(NOTE_RE, '').replace(TAX_WORD_RE, '');   // （税抜）などの注記を除く
-    var base = core.replace(/(の)?(売上)?(目標)?(金額)?$/g, '').replace(/さん$/, '');
+    var base = core.replace(/(の)?(月間)?(売上)?(目標)?(売上)?(金額|額)?$/g, '').replace(/さん$/, '');
     if (!base) {
-      // 「目標」と書いた見出し（「売上目標」「目標」「目標金額」「売上目標金額」「売上（目標）」）だけを、
-      // 誰の列とも書いていないお店の目標の列とみなす。除くのは税・金額の単位・「誰の目標か」の注記
-      // （（税込）（円）（お店）（全体）など）だけ。「売上」「金額」「売上（実績）」「売上（前年）」
-      // 「目標（参考）」などは実績・参考の列のことが多いので、お店の目標にしない（使わない列として知らせる）。
-      var tgt = raw.replace(TAX_NOTE_RE, '').replace(UNIT_NOTE_RE, '').replace(/[（(]目標[）)]/g, '目標').replace(TAX_WORD_RE, '');
+      // 「目標」と書いた見出し（「売上目標」「目標」「目標金額」「目標額」「売上目標額」「月間目標」「目標売上」
+      // 「売上（目標）」）だけを、誰の列とも書いていないお店の目標の列とみなす。除くのは税・金額の単位・
+      // 「誰の目標か」・期間の注記（（税込）（円）（万円）（お店）（全体）（月間）など）だけ。「売上」「金額」
+      // 「売上（実績）」「売上（前年）」「目標（参考）」などは実績・参考の列のことが多いので、お店の目標にしない
+      // （使わない列として知らせる）。
+      var tgt = raw.replace(TAX_NOTE_RE, '').replace(NOTE_RE, function (n) { return noteUnit(n) != null ? '' : n; })
+        .replace(/[（(]目標[）)]/g, '目標').replace(TAX_WORD_RE, '');
       var sumNote = tgt.replace(SUM_NOTE_RE, '') !== tgt;
-      tgt = tgt.replace(SUM_NOTE_RE, '').replace(SHOP_NOTE_RE, '');
-      if (/^(売上)?目標(金額)?$/.test(tgt)) {
+      tgt = tgt.replace(SUM_NOTE_RE, '').replace(SHOP_NOTE_RE, '').replace(PERIOD_NOTE_RE, '');
+      if (/^(月間)?(売上)?目標(売上)?(金額|額)?$/.test(tgt)) {
         var sc = { key: 'store', name: 'お店', taxIncl: taxIncl, label: norm(label) };
         if (sumNote) sc.sum = true;
         return withUnit(sc);

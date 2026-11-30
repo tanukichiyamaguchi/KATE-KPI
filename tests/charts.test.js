@@ -662,6 +662,35 @@ function drawNames(w, names) {
     check('  ' + nc[1] + 'を 300〜1600px で: 名前を全部（重ならず・凡例なし）か、名前なし＋凡例のどちらか（' + Object.keys(states).join('・') + '）', !problem, problem);
   });
 }
+{
+  // 1か月ぶんのかたまりは、どの幅でも自分の月の帯の中に収まる（隣の月の棒と重ならない・太さは 0.5px 以上）。
+  // 以前は棒を最低6px・隙間4pxで並べたため、スマホでは帯より広くなり、6月の棒が5月の名前の上に描かれていた
+  // （スタッフ6人・7ヶ月の 320px で、かたまり 56px に対して帯は約38px）
+  let problem = null, worst = '';
+  [[6, 7], [4, 7], [3, 13], [2, 25], [2, 14], [6, 25], [7, 7]].forEach(function (d) {
+    const nS = d[0], nM = d[1];
+    const months = Array.from({ length: nM }, function (_, i) { return (i + 1) + '月'; });
+    for (let w = 300; w <= 1600 && !problem; w += 20) {
+      const b = box(w), PADL = 40;
+      const values = [];
+      months.forEach(function (_, ci) { for (let k = 0; k < nS; k++) values.push(3 + ((ci * 5 + k * 3) % 9)); });
+      C.columnClusters(b, { groups: months, clusterSize: nS, padL: PADL, height: 250, hideLegend: true, series: [{ name: '新規', color: '#123456', values: values }] });
+      const svg = b.children[0];
+      const bars = find(svg, function (n) { return n.tagName === 'rect' && n.getAttribute('fill') === '#123456'; });
+      const band = (w - PADL - 14) / nM;
+      bars.forEach(function (r, bi) {
+        if (problem) return;
+        const ci = Math.floor(bi / nS), x = +r.getAttribute('x'), bw = +r.getAttribute('width');
+        const lo = PADL + band * ci, hi = lo + band;
+        if (!(bw >= 0.5 - 1e-9)) problem = nS + '人×' + nM + 'ヶ月 ' + w + 'px: 棒の太さ ' + bw;
+        else if (x < lo - 1e-6 || x + bw > hi + 1e-6) problem = nS + '人×' + nM + 'ヶ月 ' + w + 'px: ' + months[ci] + 'の棒が帯の外（' + x.toFixed(1) + '〜' + (x + bw).toFixed(1) + ' / 帯 ' + lo.toFixed(1) + '〜' + hi.toFixed(1) + '）';
+      });
+      if (!problem && bars.length !== nS * nM) problem = nS + '人×' + nM + 'ヶ月 ' + w + 'px: 棒 ' + bars.length + '本（' + (nS * nM) + '本のはず）';
+      worst = nS + '人×' + nM + 'ヶ月';
+    }
+  });
+  check('スタッフ別の予約数: 1か月ぶんの棒は、どの幅（300〜1600px）でも自分の月の帯の中（隣の月と重ならない・太さ 0.5px 以上）', !problem, problem || worst);
+}
 
 console.log('\n\x1b[1mSUMMARY\x1b[0m  \x1b[32m' + pass + ' pass\x1b[0m · \x1b[31m' + fail + ' fail\x1b[0m');
 process.exit(fail ? 1 : 0);

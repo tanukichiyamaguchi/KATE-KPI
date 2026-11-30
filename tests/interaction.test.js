@@ -72,13 +72,17 @@ async function open(browser, opts) {
   if (opts.touch) { ctxOpts.isMobile = true; ctxOpts.hasTouch = true; }
   if (opts.dsf) ctxOpts.deviceScaleFactor = opts.dsf;
   const ctx = await browser.newContext(ctxOpts);
-  await ctx.addInitScript(function () {
+  await ctx.addInitScript(function (notLinked) {
     try {
-      localStorage.setItem('kate-sheet-url', 'https://docs.google.com/spreadsheets/d/INTERACTION/edit#gid=0');
+      if (!notLinked) localStorage.setItem('kate-sheet-url', 'https://docs.google.com/spreadsheets/d/INTERACTION/edit#gid=0');
       localStorage.setItem('kate-me', 'momo');
     } catch (e) {}
-  });
+  }, !!opts.notLinked);
   const page = await ctx.newPage();
+  // 連携していない端末: 同梱の合言葉の共有設定（data/shared-link.json）を返し、「合言葉を入力する」のバナーを出す
+  if (opts.notLinked) await page.route('**/data/shared-link.json', function (route) {
+    return route.fulfill({ status: 200, contentType: 'application/json', body: fs.readFileSync(path.join(ROOT, 'data/shared-link.json'), 'utf8') });
+  });
   const errors = [];
   page.on('pageerror', function (e) { errors.push(String(e.message)); });
   page.on('console', function (m) { if (m.type() === 'error' && !/favicon|404|Failed to load resource/.test(m.text())) errors.push(m.text()); });
@@ -92,7 +96,7 @@ async function open(browser, opts) {
     await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: opts.insets });
   }
   await page.goto('http://127.0.0.1:' + server.address().port + '/index.html', { waitUntil: 'networkidle' });
-  await page.waitForFunction(function () { var a = document.querySelector('#asof'); return a && /最終読込/.test(a.textContent); }, {}, { timeout: 8000 }).catch(function () {});
+  if (!opts.notLinked) await page.waitForFunction(function () { var a = document.querySelector('#asof'); return a && /最終読込/.test(a.textContent); }, {}, { timeout: 8000 }).catch(function () {});
   await page.waitForTimeout(300);
   return { ctx: ctx, page: page, errors: errors, cdp: cdp };
 }
@@ -402,6 +406,63 @@ async function themeTests(browser) {
     check('データ: 入力途中のURLを保つ', await p.inputValue('#sheetUrlYoyaku'), 'https://docs.google.com/spreadsheets/d/TYPING');
     check('データ: 入力欄のフォーカスを保つ', await p.evaluate(function () { return document.activeElement && document.activeElement.id; }), 'sheetUrlYoyaku');
     noErrors(o, 'データ（切り替え）');
+    await o.ctx.close();
+  }
+  // データ：入力欄にフォーカスしたまま、ページを読み進めて入力欄が画面の外にある → 切り替えてもページは動かない
+  // （以前は入力欄へフォーカスを戻すときにページが入力欄までスクロールしていた）
+  {
+    const o = await open(browser, { width: 390 });
+    const p = o.page;
+    await go(p, 'data');
+    await p.fill('#sheetUrlYoyaku', 'https://docs.google.com/spreadsheets/d/TYPING');
+    const y0 = await p.evaluate(function () { window.scrollBy(0, 900); return window.scrollY; });
+    check('データ（入力欄が画面の外）: ダークに切り替わる', await toDark(p), 'dark');
+    const a = await p.evaluate(function () { return { y: window.scrollY, id: document.activeElement && document.activeElement.id, v: document.getElementById('sheetUrlYoyaku').value }; });
+    check('データ（入力欄が画面の外）: ページは動かない（' + y0 + ' → ' + a.y + 'px、±2px 以内）', Math.abs(a.y - y0) <= 2, true);
+    check('データ（入力欄が画面の外）: 入力途中のURLとフォーカスを保つ', JSON.stringify([a.id, a.v]), JSON.stringify(['sheetUrlYoyaku', 'https://docs.google.com/spreadsheets/d/TYPING']));
+    noErrors(o, 'データ（入力欄が画面の外）');
+    await o.ctx.close();
+  }
+  // スタッフ7人：キーボードでスタッフ選択のボタンにフォーカスしたまま、ページを読み進めて行が画面の外にある →
+  // 切り替えてもページは動かない（以前はフォーカスを戻したときに行の位置まで 577〜1377px 戻っていた）
+  {
+    const o = await open(browser, { width: 390, data: sevenStaffCsv() });
+    const p = o.page;
+    await go(p, 'staff');
+    await seg(p, 'staffSeg', 'momo');
+    await p.keyboard.press('Shift');   // キーボードでの操作として扱わせる（このあとのフォーカスが :focus-visible になる）
+    const b = await p.evaluate(function () {
+      var btn = document.querySelector('#staffSeg button[data-k="momo"]');
+      btn.focus();
+      var fv = false; try { fv = btn.matches(':focus-visible'); } catch (e) {}
+      window.scrollBy(0, 700);
+      return { fv: fv, y: window.scrollY, rowTop: btn.getBoundingClientRect().top };
+    });
+    check('スタッフ7人（キーボードのフォーカス・行が画面の外）: キーボードのフォーカスになっている', b.fv, true);
+    check('スタッフ7人（キーボードのフォーカス・行が画面の外）: ダークに切り替わる', await toDark(p), 'dark');
+    const a = await p.evaluate(function () { var x = document.activeElement; return { y: window.scrollY, k: x && x.dataset ? x.dataset.k : null }; });
+    check('スタッフ7人（キーボードのフォーカス・行が画面の外）: ページは動かない（' + b.y + ' → ' + a.y + 'px、±2px 以内）', Math.abs(a.y - b.y) <= 2, true);
+    check('スタッフ7人（キーボードのフォーカス・行が画面の外）: フォーカスは同じボタン（momo）', a.k, 'momo');
+    noErrors(o, 'スタッフ7人（キーボードのフォーカス）');
+    await o.ctx.close();
+  }
+  // 連携していない端末：警告のバナーの「合言葉を入力する」にフォーカス → 切り替えてもフォーカスは同じボタン
+  // （以前はバナーを書き直すたびにフォーカスが <body> に外れていた）
+  {
+    const o = await open(browser, { width: 390, notLinked: true });
+    const p = o.page;
+    await go(p, 'home');
+    await p.waitForFunction(function () { return /合言葉を入力する/.test((document.querySelector('#sheetAlert') || {}).textContent || ''); }, {}, { timeout: 8000 }).catch(function () {});
+    const ok = await p.evaluate(function () {
+      var btn = Array.prototype.filter.call(document.querySelectorAll('#sheetAlert button'), function (x) { return /合言葉を入力する/.test(x.textContent); })[0];
+      if (!btn) return false;
+      btn.focus({ preventScroll: true }); return document.activeElement === btn;
+    });
+    check('連携していない端末: バナーの「合言葉を入力する」にフォーカスできる', ok, true);
+    check('連携していない端末: ダークに切り替わる', await toDark(p), 'dark');
+    const after = await p.evaluate(function () { var x = document.activeElement; return x && x.closest && x.closest('#sheetAlert') ? x.textContent : (x ? x.tagName : null); });
+    check('連携していない端末: 切り替えた後もバナーの「合言葉を入力する」にフォーカス', after, '合言葉を入力する');
+    noErrors(o, '連携していない端末（バナー）');
     await o.ctx.close();
   }
 }

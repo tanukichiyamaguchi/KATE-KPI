@@ -131,6 +131,13 @@ function longHistoryCsv(offsets) {
   });
   return recordsCsv(rows);
 }
+// シートの「データ更新日時」が3日前のまま（更新の止まったシート）。データタブに「シートが3日更新されていません」の
+// 注意（<b>予約データ</b> を含む状態の行）が出る
+function staleCsv() {
+  const d = new Date(Date.now() - 3 * 86400000);
+  const stamp = d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate() + ' 23:10:00';
+  return recordsCsv(sampleRows()).split('\n').map(function (l, i) { return l + ',' + (i === 0 ? 'データ更新日時' : i === 1 ? stamp : ''); }).join('\n');
+}
 // 2人とも長い名前（サンプルの2人を改名）。2人でも、名前の見出しが入りきらない幅では比較表が横スクロール（.many）になる。
 function twoLongNamesCsv() {
   const rename = { momo: 'momo(指名)', aoi: '高橋ゆきの' };
@@ -144,7 +151,12 @@ const SCENARIOS = [
   { name: '会計済みのみ・実機に近い字幅', widths: [320, 375, 390], linked: true, deviceFont: true, csv: 'completed', kaikeiSlot: true },
   { name: '14ヶ月', widths: [320, 375, 390, 768], linked: true, csv: 'months14' },
   { name: '25ヶ月', widths: [320, 390, 768, 1280], linked: true, csv: 'months25' },
-  { name: '2人・長い名前・実機に近い字幅', widths: [320, 375, 390], linked: true, deviceFont: true, csv: 'twoLong', me: 'momo(指名)' }
+  { name: '2人・長い名前・実機に近い字幅', widths: [320, 375, 390], linked: true, deviceFont: true, csv: 'twoLong', me: 'momo(指名)' },
+  // 「ウェブに公開」URLで連携し、シートの更新が止まっている: データタブに、短い太字・コード（公開時点で凍結・編集URL・
+  // 予約データ）を含む状態の行（「ウェブに公開」URLの注意・「目標」を読めない注意・更新が止まっている注意）が出る。
+  // 状態の行の文が列に分かれて1文字ずつ縦に並ぶ不具合（縦積み文字）を、この画面で検出する
+  { name: '「ウェブに公開」URL・更新の止まったシート・実機に近い字幅', widths: [320, 375, 390], linked: true, deviceFont: true, csv: 'stale',
+    url: 'https://docs.google.com/spreadsheets/d/e/2PACX-AUDIT/pub?gid=0&single=true&output=csv' }
 ];
 
 (async () => {
@@ -154,7 +166,7 @@ const SCENARIOS = [
   const failures = [];
 
   const CSV = { six: sixStaffCsv(), three: threeStaffCsv(), completed: completedOnlyCsv(), four: fourStaffCsv(),
-    months14: longHistoryCsv([-6, -7]), months25: longHistoryCsv([-6, -12, -18]), twoLong: twoLongNamesCsv() };
+    months14: longHistoryCsv([-6, -7]), months25: longHistoryCsv([-6, -12, -18]), twoLong: twoLongNamesCsv(), stale: staleCsv() };
   for (const sc of SCENARIOS) for (const width of sc.widths) {
     // スマホ幅は実機に近い高さ（640px）にする。説明ポップオーバーが画面下に
     // はみ出す不具合は、高さが十分だと再現しないため。
@@ -163,9 +175,9 @@ const SCENARIOS = [
       try {
         localStorage.setItem('kate-me', a.me);
         // kaikeiSlot: 会計明細の欄に連携（予約データの欄は空）
-        if (a.linked) localStorage.setItem(a.kaikei ? 'kate-sheet-url-kaikei' : 'kate-sheet-url', 'https://docs.google.com/spreadsheets/d/AUDIT6/edit#gid=0');
+        if (a.linked) localStorage.setItem(a.kaikei ? 'kate-sheet-url-kaikei' : 'kate-sheet-url', a.url);
       } catch (e) {}
-    }, { linked: sc.linked, kaikei: !!sc.kaikeiSlot, me: sc.me || 'momo' });
+    }, { linked: sc.linked, kaikei: !!sc.kaikeiSlot, me: sc.me || 'momo', url: sc.url || 'https://docs.google.com/spreadsheets/d/AUDIT6/edit#gid=0' });
     if (sc.deviceFont) {
       // index.html の <head> に字体の指定を差し込む（最初の描画から効かせるため、HTML そのものを書き換える）
       await page.route('**/index.html', async function (route) {

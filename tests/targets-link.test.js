@@ -340,6 +340,36 @@ async function checkStatusLines(page, label, width) {
     await close(o);
   }
   {
+    // 切り替え先 B を2回続けて読みに行き（Enter を2回）、1回目は失敗・2回目は成功 → B に切り替わる。
+    // 以前は1回目の失敗で切り替えを終わりにしていたため、2回目の成功を「もう使わない連携の応答」として捨て、
+    // A のまま失敗の警告が残っていた
+    const o = await open(browser, {
+      ls: { 'kate-sheet-url': EDIT('RELINKA') },
+      files: { RELINKA: { data: SHEET_A, targets: TARGETS }, RELINKB: { data: SHEET_B, targets: TARGETS } },
+      hold: { RELINKB: true }
+    });
+    await until(async () => /読み込み済み・4件/.test(await slotLine(o.page, 'yoyaku')));
+    await go(o.page, 'data');
+    await o.page.fill('#sheetUrlYoyaku', EDIT('RELINKB'));
+    await o.page.press('#sheetUrlYoyaku', 'Enter');
+    await until(() => pendingOf(o, 'RELINKB') >= 1);
+    const firstN = pendingOf(o, 'RELINKB');   // 1回目の読み込みの取得（経路の数）
+    await o.page.press('#sheetUrlYoyaku', 'Enter');
+    await until(() => pendingOf(o, 'RELINKB') >= firstN * 2);
+    // 1回目の取得だけを失敗で返し、処理されるのを待ってから、2回目の取得を成功で返す
+    const all = o.net.pending.filter(p => p.id === 'RELINKB');
+    o.net.pending = o.net.pending.filter(p => p.id !== 'RELINKB');
+    o.net.hold.RELINKB = false;
+    for (const p of all.slice(0, firstN)) await p.route.fulfill(resp(httpErr(503)));
+    await sleep(600);
+    for (const p of all.slice(firstN)) await p.route.fulfill(resp(SHEET_B));
+    await until(async () => (await lsGet(o.page, 'kate-sheet-url')) === EDIT('RELINKB'));
+    check('切り替え先の1回目の失敗のあとに2回目が成功: 連携URLは B', await lsGet(o.page, 'kate-sheet-url'), EDIT('RELINKB'));
+    check('切り替え先の1回目の失敗のあとに2回目が成功: 件数は B の2件', /読み込み済み・2件/.test(await slotLine(o.page, 'yoyaku')), true);
+    check('切り替え先の1回目の失敗のあとに2回目が成功: 失敗の警告は残らない', /読み込めませんでした/.test(await alertText(o.page)), false);
+    await close(o);
+  }
+  {
     // 切り替え先 B の応答待ちのあいだに「今すぐ更新」（まだ A を読む）→ B、A の順に応答が届く
     const o = await open(browser, {
       ls: { 'kate-sheet-url': EDIT('RELINKA') },
@@ -592,6 +622,32 @@ async function checkStatusLines(page, label, width) {
     check('「売上目標」と「合計」: 使ったお店の列（売上目標）の名前で注記する', /「売上目標」の列があるため、「合計」の列はお店の目標として使っていません。/.test(await goalSub(o.page)), true);
     await go(o.page, 'home');
     check('「売上目標」と「合計」: ホームのお店の目標は ¥1,200,000', /1,200,000/.test(await homeStore(o.page)), true);
+    // 読める列が1つも無いとき: 案内の文（「目標」と書いた列でもよいこと・読めなかった列）
+    await go(o.page, 'data');
+    tgt = '月,売上,来店数\n2026/07/01,125410,16';
+    await o.page.click('#sheetRefreshNow');
+    await waitFor(o.page, goalSub, /列がありません/);
+    const nc = await goalSub(o.page);
+    check('読める列が無い: 「お店」・「目標」と書いた列・スタッフ名の列が無い、と書く', /「お店」・「目標」と書いた列（「売上目標」など）・スタッフ名の列がありません/.test(nc), true);
+    check('読める列が無い: 読めなかった列（売上・来店数）を書く', /読めなかった列：売上・来店数/.test(nc), true);
+    // 「目標」と書いてあるが目標として読まない列（前年）だけのとき: その列を名指しし、読める書き方を添える
+    tgt = '月,目標（前年）,来店数\n2026/07/01,980000,16';
+    await o.page.click('#sheetRefreshNow');
+    await waitFor(o.page, goalSub, /目標\(前年\)」の列は/);
+    const nr = await goalSub(o.page);
+    check('「目標（前年）」だけ: その列を名指しして、お店の目標の列として読めないと書く', /「目標\(前年\)」の列は、お店の目標の列として読めません/.test(nr), true);
+    check('「目標（前年）」だけ: 読める見出しの書き方を添える（「お店」「売上目標」…）', /お店の目標の列の見出しは「お店」「売上目標」「目標」「目標金額」などにしてください/.test(nr), true);
+    // 見出しの単位（万円）で読む: 「お店（万円）」120 → ¥1,200,000（以前は ¥120 として読んでいた）
+    tgt = '月,お店（万円）,momo（単位：万円）,aoi\n2026/07/01,120,70,500000';
+    await o.page.click('#sheetRefreshNow');
+    await waitFor(o.page, goalSub, /読み込み済み/);
+    check('「お店（万円）」「momo（単位：万円）」: 7月の目標を ¥1,200,000・¥700,000 と読む', /お店 ¥1,200,000/.test(await goalSub(o.page)) && /momo ¥700,000/.test(await goalSub(o.page)), true);
+    // 実績・前年の列は「お店」の見出しでも目標にしない
+    tgt = '月,momo,aoi,お店（実績）\n2026/07/01,700000,500000,125410';
+    await o.page.click('#sheetRefreshNow');
+    await waitFor(o.page, goalSub, /お店\(実績\)/);
+    await go(o.page, 'home');
+    check('「お店（実績）」の列: ホームにお店の目標を出さない（実績を目標と取り違えない）', /目標/.test(await homeStore(o.page)), false);
     await close(o);
   }
 

@@ -435,7 +435,16 @@
       if (!b || scroller.scrollWidth <= scroller.clientWidth) return;
       var kb = true;
       try { kb = b.matches(':focus-visible'); } catch (err) {}
-      if (kb) b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      if (!kb) return;
+      // 行（横スクロール）だけを動かし、ページは動かさない。scrollIntoView はページも縦に動かすため、
+      // ライト／ダーク切り替えのあとにフォーカスを戻したとき（preventScroll で戻しても）、画面の外へ
+      // 読み進めていたページがスタッフ選択の位置まで戻っていた。Tab での移動では、ページの縦の位置は
+      // ブラウザ自身がフォーカス先へ合わせる。
+      var pad = parseFloat(getComputedStyle(scroller).scrollPaddingLeft) || 0;
+      var sr = scroller.getBoundingClientRect(), br = b.getBoundingClientRect();
+      var L = sr.left + scroller.clientLeft + pad, R = sr.left + scroller.clientLeft + scroller.clientWidth - pad;
+      if (br.left < L) scroller.scrollLeft -= L - br.left;
+      else if (br.right > R) scroller.scrollLeft += br.right - R;
     });
     seg.addEventListener('click', function (e) {
       var b = e.target.closest('button[data-k]'); if (!b || b.classList.contains('active')) return;
@@ -635,10 +644,13 @@
   // その方が5人未満（n＝store.visitCycleCustomers）のあいだは、数人の間隔（数日後のお直しなど）だけで
   // 決まる値なので「—」にして、人数と中央値を添える（率の「5件未満は出さない」と同じ考え方）。
   function cycleShown(d, n) { return d != null && n >= MIN_DEN; }
-  function cycleValue(d, n) { return cycleShown(d, n) ? F.int(d) + '<span class="u">日</span>' : '—'; }
+  // 来店周期（日数）の書き方。間隔は日数（整数）なので中央値は整数か ○.5 で、○.5 も丸めずに書く
+  // （以前はカードで丸め（36日）、定着のカードでは丸めず（35.5日）、同じ数字が2通りに出ていた）
+  function cycDays(d) { return Number.isInteger(d) ? F.int(d) : String(Math.round(d * 10) / 10); }
+  function cycleValue(d, n) { return cycleShown(d, n) ? cycDays(d) + '<span class="u">日</span>' : '—'; }
   function cycleSub(d, n) {
     return d == null ? '別の日に2回来店した方がまだいません'
-      : !cycleShown(d, n) ? '別の日に2回来店した方がまだ少ないため（' + F.int(n) + '人・中央値' + d + '日）'
+      : !cycleShown(d, n) ? '別の日に2回来店した方がまだ少ないため（' + F.int(n) + '人・中央値' + cycDays(d) + '日）'
       : '来店の間隔の中央値';
   }
   function svgInline(name) { return '<span style="display:inline-block;width:18px;height:18px;vertical-align:-3px;color:var(--good-ink)">' + svgIco(name) + '</span>'; }
@@ -830,8 +842,8 @@
       // 来店周期の中央値（来店周期のタイルと同じく、別の日に2回来店した方が5人未満なら「—」にして人数と中央値を添える）
       var cycD = s.visitCycleMedianDays, cycN = s.visitCycleCustomers;
       var cycText = cycD == null ? '<b>—（別の日に2回来店した方がまだいません）</b>'
-        : cycleShown(cycD, cycN) ? '<b>' + cycD + '日</b>'
-        : '<b>—</b>（別の日に2回来店した方がまだ少ないため。' + F.int(cycN) + '人の中央値は' + cycD + '日）';
+        : cycleShown(cycD, cycN) ? '<b>' + cycDays(cycD) + '日</b>'
+        : '<b>—</b>（別の日に2回来店した方がまだ少ないため。' + F.int(cycN) + '人の中央値は' + cycDays(cycD) + '日）';
       html += card({
         col: 'col-5', title: '定着・リピート', icon: 'repeat', color: 'var(--cat-repeat)',
         sub: '来店されたお客様 ' + F.int(s.customers) + '人が母数。来店周期の中央値 ' + cycText,
@@ -1504,7 +1516,7 @@
       var col = cvar(SEG_COLOR[c.seg] || '--series-6');
       var cb = c.callback ? '<span class="chip down">' + (noBook ? '周期超過' : '対象') + '</span>'
         : c.hasUpcoming ? '<span class="chip info">予約 ' + esc(mdJa(c.nextBooking.slice(0, 7), +c.nextBooking.slice(8, 10))) + '</span>'
-        : '<span class="note-inline">' + (c.ownCycle == null ? '周期なし' : '目安 ' + c.ownCycle + '日') + '</span>';
+        : '<span class="note-inline">' + (c.ownCycle == null ? '周期なし' : '目安 ' + cycDays(c.ownCycle) + '日') + '</span>';
       return '<tr><td>' + esc(c.name) + '</td><td>' + c.R + '</td><td>' + c.F + '</td><td><span class="full-num">' + F.int(c.M) + '</span><span class="compact-num">' + F.compact(c.M) + '</span></td>' +
         '<td style="text-align:left"><span class="seg-tag"><i style="background:' + col + '"></i>' + esc(c.seg) + '</span></td>' +
         '<td style="text-align:left">' + cb + '</td></tr>';
@@ -1928,6 +1940,8 @@
     if (/拒否/.test(msg)) return '読み取りが拒否されました';
     return '取得に失敗しました';
   }
+  // お店の目標の列の書き方（読めない列の案内に添える）
+  var TARGET_HEADERS_HINT = 'お店の目標の列の見出しは「お店」「売上目標」「目標」「目標金額」などにしてください（「（税込）」「（万円）」「（お店）」などは付けてもかまいません。実績・前年・参考の列は目標として読みません）';
   function targetsStatusHtml() {
     var t = state.targets || {}, link = state.sheetUrl || state.sheetUrlKaikei;
     var ok = function (msg) { return '<span class="status-line" style="color:var(--status-good)"><i style="background:var(--status-good)"></i>' + msg + '</span>'; };
@@ -1969,7 +1983,11 @@
         'no-header': '「目標」タブが見つからないか、1行目に「月」の見出しがありません',
         'no-columns': '「お店」・「目標」と書いた列（「売上目標」など）・スタッフ名の列がありません'
       }[t.reason] || '表を読み取れませんでした';
-      return warn(why + '（下の手順で作ると、目標の達成度がホームに出ます）。' + (t.unknown && t.unknown.length ? '読めなかった列：' + esc(t.unknown.join('・')) : ''));
+      // 「目標」と書いてあるのに読めなかった列（「目標（前年）」「目標達成率」など）は、どの書き方なら読めるかを添える
+      var tgtLike = (t.unknown || []).filter(function (l) { return /目標/.test(l); });
+      var hint = t.reason === 'no-columns' && tgtLike.length ? TARGET_HEADERS_HINT + '。' : '';
+      if (hint) why = '「' + esc(tgtLike.join('」「')) + '」の列は、お店の目標の列として読めません';
+      return warn(why + '（下の手順で作ると、目標の達成度がホームに出ます）。' + hint + (t.unknown && t.unknown.length ? '読めなかった列：' + esc(t.unknown.join('・')) : ''));
     }
     if (t.status === 'ok') {
       var P = t.parsed, notes = [];
@@ -1985,7 +2003,9 @@
       if (P.conflicts && P.conflicts.length) notes.push(warn('同じ相手の目標の列が2つあり、金額が違います（' + esc(P.conflicts.map(function (c) { return c.row + '行目：' + c.labels.join('・'); }).join('／')) + '）。左側の列の金額を使っています。'));
       // 使ったお店の列（「お店」「売上目標」など）の名前で書く
       if (P.ignored && P.ignored.length) notes.push('「' + esc(P.ignoredFor || 'お店') + '」の列があるため、「' + esc(P.ignored.join('」「')) + '」の列はお店の目標として使っていません。');
-      if (P.unknown && P.unknown.length) notes.push(warn('スタッフ名と一致しない列は無視しました：' + esc(P.unknown.join('・'))));
+      var unkTgt = (P.unknown || []).filter(function (l) { return /目標/.test(l); }), unkOther = (P.unknown || []).filter(function (l) { return !/目標/.test(l); });
+      if (unkTgt.length) notes.push(warn('「' + esc(unkTgt.join('」「')) + '」の列は、お店の目標の列として読めないため使っていません。' + TARGET_HEADERS_HINT + '。'));
+      if (unkOther.length) notes.push(warn('スタッフ名と一致しない列は無視しました：' + esc(unkOther.join('・'))));
       if (t.lastError) notes.push(warn('最新の「目標」タブを読み込めなかったため（' + esc(targetsErrCause(t.lastError)) + '）、' + esc(ymdhmJa(t.fetchedAt)) + 'に読み込んだ目標を表示しています。次の自動更新でもう一度読み込みます。'));
       // 目標の行が1つも読めなかったときは「読み込み済み」の緑にしない
       var head = P.rowsRead
@@ -2267,7 +2287,7 @@
       var held = slot === 'kaikei' ? state.sheetUrlKaikei : state.sheetUrl;
       return url !== held && url !== linkSwitching[slot];
     };
-    // 切り替え先のURLが応答した（成功・失敗とも）。失敗したときは連携は元のURLのまま
+    // 切り替え先のURLを読み込めた（切り替えを終える）。失敗では終えない（下の catch）
     var settle = function () { if (linkSwitching[slot] === url) linkSwitching[slot] = null; };
     linkPending[slot]++;
     var done = function () { linkPending[slot]--; };
@@ -2398,7 +2418,10 @@
       }
     }).catch(function (err) {
       if (stale()) return;
-      settle();   // 切り替え先を読めなかった → 連携は元のURLのまま
+      // 切り替え先を読めなかった → 連携は元のURLのまま。ただし切り替えは終わりにしない（読み込み中の同じURLの
+      // 別の取得（2回目の Enter・「今すぐ更新」）が成功すれば、そこで切り替える。以前はここで切り替えを
+      // 終わりにしていたため、あとから届いた成功を「もう使わない連携の応答」として捨て、失敗の警告が残っていた）。
+      // 切り替えは、成功したとき・次にこの欄のボタンを押したとき・解除・リセット・合言葉で終わる。
       console.warn('sheet load failed', err);
       // silent（起動時の自動読み込み）でも記録して画面に出す。黙って失敗すると
       // サンプルデータのまま表示され、実データだと誤認されるため。
@@ -2620,9 +2643,17 @@
           '同期の実行時刻を毎日23時台に設定し直すスクリプトを <code>tools/sync-at-2300.gs</code> に用意しています。</div>') +
       '</div></div></div>';
   }
+  // 内容が変わらないときは書き換えない（書き換えると、バナーのボタン（「合言葉を入力する」など）に
+  // あったフォーカスが外れ、読み上げも繰り返される）。比べるのは前回作った文字列（ブラウザが読み返す
+  // innerHTML は書き方が整えられて一致しないため）
+  var lastSheetAlertHtml = null;
   function renderSheetAlert() {
     var host = $('#sheetAlert');
-    if (host) host.innerHTML = sheetErrorBanner() + mergeAlertBanner() + staleSyncBanner() + notLinkedBanner();
+    if (!host) return;
+    var html = sheetErrorBanner() + mergeAlertBanner() + staleSyncBanner() + notLinkedBanner();
+    if (html === lastSheetAlertHtml && host.innerHTML) return;
+    lastSheetAlertHtml = html;
+    host.innerHTML = html;
   }
 
   // 再描画はビューのHTMLを丸ごと作り直すため、入力途中の値（貼り付けたURL・
@@ -2667,7 +2698,7 @@
   }
   function preserveViewState(fn) {
     var view = state.view, root = $('#view-' + view);
-    if (!root) { preserveInputs(fn); return; }
+    if (!root) { preserveInputs(fn, true); return; }
     var ae = document.activeElement, focus = null;
     if (ae && ae !== document.body && root.contains(ae)) {
       var all = root.querySelectorAll(FOCUSABLE), key = focusKey(ae);
@@ -2690,7 +2721,7 @@
     requestAnimationFrame(function () {
       requestAnimationFrame(function () { lockEl.style.minHeight = ''; de.style.overflowAnchor = ''; restoreFocus(view, focus); });
     });
-    preserveInputs(fn);
+    preserveInputs(fn, true);
     root = $('#view-' + state.view);
     if (!root) return;
     var ds = root.querySelectorAll('details');
@@ -2698,7 +2729,9 @@
     var sc = root.querySelectorAll(SCROLLERS);
     if (sc.length === scrolls.length) Array.prototype.forEach.call(sc, function (n, i) { n.scrollTop = scrolls[i][0]; n.scrollLeft = scrolls[i][1]; });
   }
-  function preserveInputs(fn) {
+  // keepScroll: フォーカスを戻すときにページを動かさない（ライト／ダーク切り替え）。ふだんの描き直しでは、
+  // 入力中の欄が画面に戻るよう、ふつうにフォーカスする
+  function preserveInputs(fn, keepScroll) {
     var root = $('#view-' + state.view), snap = [];
     if (root) {
       Array.prototype.forEach.call(root.querySelectorAll('input[id], textarea[id]'), function (n) {
@@ -2713,7 +2746,7 @@
       var n = document.getElementById(sn.id);
       if (!n) return;
       n.value = sn.value;
-      if (sn.focused) { try { n.focus(); if (sn.start !== null) n.setSelectionRange(sn.start, sn.end); } catch (e) {} }
+      if (sn.focused) { try { if (keepScroll) n.focus({ preventScroll: true }); else n.focus(); if (sn.start !== null) n.setSelectionRange(sn.start, sn.end); } catch (e) {} }
     });
   }
 

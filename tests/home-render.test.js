@@ -578,6 +578,57 @@ async function dowTouchDrag(page, cdp, day, dy) {
     await o.ctx.close();
   }
 
+  console.log('\n\x1b[1m■ 会計明細（5月28日から・5/30 は4件）: 曜日別の次回予約率は、再来待ちと件数不足が混じると「出せる曜日がまだありません」\x1b[0m');
+  {
+    // サンプルの会計済みの行を 2026-05-28 から（5/30 の来店は4件だけ残す）。基準日 7/3 で数える来店は5月だけ（6月・7月は
+    // 月末から30日経っていない）。5月の来店: 木 5/28 が4件・土 5/30 が4件（→ 件数不足・5件未満）、金 5/29 は会計済み0件、
+    // 月・火・水・金・日は5月の来店が無く6〜7月だけ（→ 再来待ち）。どの曜日にも率を出せないが、すべて再来待ちではないので
+    // 「再来待ちです」ではなく、曜日ごとの理由を書く（このデータが「その月の来店だけ」とは書かない）
+    let kept530 = 0;
+    const rows = sampleRows().filter(function (r) {
+      if (r.status !== '会計済み' || r.date < '2026-05-28') return false;
+      if (r.date === '2026-05-30') { kept530++; return kept530 <= 4; }
+      return true;
+    });
+    const o = await open(browser, { me: 'momo', data: kaikeiCsv(rows), noTargets: true, kaikeiSlot: true });
+    const p = o.page;
+    await p.evaluate(function () { location.hash = '#overview'; });
+    await p.waitForTimeout(500);
+    await storeSeg(p, 'time');
+    await dowMetric(p, 'nextRes');
+    check('曜日別の次回予約率: 再来待ちと件数不足が混じる → 曜日ごとの理由の文（グラフは描かない）', await dowState(p), JSON.stringify([0, 0, '',
+      '次回予約率を出せる曜日がまだありません。月・火・水・金・日：再来待ち（直近の月の来店しか無い曜日）。木・土：件数不足（5件未満のため率を出しません）。※直近の月の来店は再来待ちのため除いています。']));
+    check('曜日別の次回予約率: グラフ（svg）は描かない', await p.$$eval('#cDow svg', function (n) { return n.length; }), 0);
+    check('コンソールエラーなし', o.errors.length, 0);
+    if (o.errors.length) console.log('    ' + o.errors.join('\n    '));
+    await o.ctx.close();
+  }
+
+  console.log('\n\x1b[1m■ 予約データ（3月17日から）: 来店周期の中央値 37.5日 は、どこでも 37.5日（丸めない）\x1b[0m');
+  {
+    // サンプルを 2026-03-17 からにすると、別の日に2回来店した方は96人、間隔の中央値は 37.5日（間隔の数が偶数で、
+    // 真ん中の2つが 37日 と 38日）。以前はお店・顧客のカードで丸めて「38日」、定着のカードでは「37.5日」と、同じ数字が2通りに出ていた
+    const rows = sampleRows().filter(function (r) { return r.date >= '2026-03-17'; });
+    const o = await open(browser, { me: 'momo', data: recordsCsv(rows), noTargets: true });
+    const p = o.page;
+    await p.evaluate(function () { location.hash = '#overview'; });
+    await p.waitForTimeout(500);
+    const cyc = await text(p, '[data-kpi="store-cycle"]');
+    check('お店: 来店周期は 37.5日（38日 と丸めない）', /37\.5\s*日/.test(cyc) && !/38\s*日/.test(cyc), true);
+    await storeSeg(p, 'repeat');
+    check('お店＞リピート: 定着カードの来店周期の中央値も 37.5日', /来店周期の中央値 37\.5日/.test(await cardSub(p, 'mRepeat')), true);
+    await p.evaluate(function () { location.hash = '#rfm'; });
+    await p.waitForTimeout(500);
+    const rfmCyc = await p.evaluate(function () {
+      var t = Array.prototype.filter.call(document.querySelectorAll('#view-rfm .tile'), function (x) { return /来店周期/.test(x.textContent); })[0];
+      return t ? t.textContent.replace(/\s+/g, ' ') : '';
+    });
+    check('顧客: 来店周期のカードも 37.5日', /37\.5\s*日/.test(rfmCyc) && !/38\s*日/.test(rfmCyc), true);
+    check('コンソールエラーなし', o.errors.length, 0);
+    if (o.errors.length) console.log('    ' + o.errors.join('\n    '));
+    await o.ctx.close();
+  }
+
   console.log('\n\x1b[1m■ 予約データ（会計済みの行だけ：キャンセルも受付待ちも無い）\x1b[0m');
   {
     // 予約データ（ステータス列のある形式）を、会計済みの行だけで出力した場合。キャンセル・受付待ちの行が

@@ -572,11 +572,15 @@
     var svg = mount(container, w, h);
     var plotW = w - padL - padR, plotH = h - padT - padB;
     var yat = function (v) { return padT + plotH - (v / maxV) * plotH; };
-    var clusterBand = plotW / nClusters, innerGap = 4;
+    // 1か月ぶんのかたまりは帯の 72% に収める。狭い画面では棒の間の隙間を詰め（最大4px・1本ぶんの30%まで）、
+    // 棒は 0.5px 以上。以前は棒を最低6px・隙間4pxで並べたため、スマホでは1か月ぶんのかたまりが帯より広くなり、
+    // 隣の月の棒と重なって、月の名前の上に別の月の棒が描かれていた（スタッフ6人・320px など）。
+    var clusterBand = plotW / nClusters, innerW = clusterBand * 0.72;
+    var innerGap = Math.min(4, innerW / clusterSize * 0.3);
 
     drawYAxis(svg, scale, padL, w, padR, yat, opts.yFmt);
 
-    var barW = Math.max(6, Math.min(22, (clusterBand * 0.72 - innerGap * (clusterSize - 1)) / clusterSize));
+    var barW = Math.max(0.5, Math.min(22, (innerW - innerGap * (clusterSize - 1)) / clusterSize));
     // Per-bar text labels need real room to stay legible; below that, skip the
     // text and rely on the color tick (still readable at any width) plus the
     // tooltip and opts.subLegend under the chart. Prevents adjacent labels
