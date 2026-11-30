@@ -22,12 +22,14 @@ const AS_OF = '2026-07-03';
 // 選んだお客様に「同じ日のもう1件」を足したデータでも、同じ別実装で突き合わせる。足す行:
 //  a) 3月に会計済み1件だけの方（行がその1件だけ）に、別の担当の同じ日の会計（15:00・30分・店販つき）
 //  b) 別の日に2回以上来店した方の2回目の日（その来店はクーポンなし・「次回予約」のメニューでない）に、同じ担当の
-//     会計（その日の最初の時刻・30分・「次回予約」のメニュー・クーポンつき）→ まとめた来店は、どれかの予約で
-//     当てはまればクーポン利用・次回予約メニューに数える
-//  c) 最初のこれからの予約（受付待ち・基準日より後）の日に、別の担当の受付待ち
-//  d) 今月（7/1〜7/3）の最初の来店の日に、別の担当の会計
-//  e) 先月の同じ時期（6/1〜6/3）の最初の来店の日に、同じ担当の会計
-//  f) サンプルにいないお客様が、4/15 に2人の担当で同じ日に2件（その後の予約なし）
+//     会計（元の会計より後の時刻・30分・「次回予約」のメニュー・クーポンつき）→ まとめた来店は、代表でない予約で
+//     当てはまってもクーポン利用・次回予約メニューに数える
+//  c) 日付がいちばん早いこれからの予約（受付待ち・基準日より後。今月中で、予約状況の30日にも入る）の日に、別の担当の受付待ち
+//  d) 今月（7/1〜7/3）で日付がいちばん早い来店の日に、別の担当の会計
+//  e) 先月の同じ時期（6/1〜6/3）で日付がいちばん早い来店の日に、同じ担当の会計
+//  f) サンプルにいないお客様が、4/15 に2人の担当で同じ日に2件（初回のクーポンは2人目＝代表でない予約のもの）。
+//     5/20 にまた来店し、7/20 に受付待ち → 2人で初回を担当した方が常連になる（育てた常連・月別リピート率は2人とも）
+//  （a・b は raw.find＝データで先に出てくる行。サンプルは日付の新しい順に並んでいる）
 function withSameDay(raw) {
   const out = raw.slice(), day = r => String(r.date || '').slice(0, 10);
   const byK = new Map();
@@ -41,20 +43,28 @@ function withSameDay(raw) {
     if (!r) throw new Error('同じ日の2件のデータ: ' + label + ' に当てはまる行がサンプルにありません');
     return r;
   };
+  // 当てはまる行のうち日付がいちばん早いもの（同じ日付ならデータで先の行）
+  const earliest = (label, f) => {
+    const c = raw.filter(f);
+    if (!c.length) throw new Error('同じ日の2件のデータ: ' + label + ' に当てはまる行がサンプルにありません');
+    return c.reduce((m, r) => (day(r) < day(m) ? r : m));
+  };
   const a = pick('a', r => r.status === '会計済み' && day(r).startsWith('2026-03') && byK.get(r.custKey).length === 1 && !(r.shohan || r.shohanAmount));
   add(a, { staff: other(a.staff), start: 1500, dur: 30, menu: 'まゆげ', kaikeiTotal: 5500, yoyakuTotal: 5500, payPlanned: 5500, shohan: '美容液', shohanAmount: 1100 });
   const b = pick('b', r => r.status === '会計済み' && new Set(visitDays(r.custKey)).size >= 2 && day(r) === visitDays(r.custKey)[1] &&
     !(r.coupon && String(r.coupon).trim()) && !(r.menu && r.menu.indexOf('次回予約') !== -1));
-  add(b, { start: Math.max(900, (b.start || 1000) - 100), dur: 30, menu: 'まゆげ（次回予約）', coupon: '同日クーポン', kaikeiTotal: 3300, yoyakuTotal: 3300, payPlanned: 3300 });
-  const c = pick('c', r => r.status === '受付待ち' && day(r) > AS_OF);
+  add(b, { start: (b.start || 1000) + 100, dur: 30, menu: 'まゆげ（次回予約）', coupon: '同日クーポン', kaikeiTotal: 3300, yoyakuTotal: 3300, payPlanned: 3300 });
+  const c = earliest('c', r => r.status === '受付待ち' && day(r) > AS_OF);
   add(c, { staff: other(c.staff), start: (c.start || 1000) + 100, dur: 30, kaikeiTotal: null, yoyakuTotal: 4400, payPlanned: 4400 });
-  const d = pick('d', r => r.status === '会計済み' && day(r) >= '2026-07-01' && day(r) <= '2026-07-03');
+  const d = earliest('d', r => r.status === '会計済み' && day(r) >= '2026-07-01' && day(r) <= '2026-07-03');
   add(d, { staff: other(d.staff), start: (d.start || 1000) + 100, dur: 20, kaikeiTotal: 2200, yoyakuTotal: 2200, payPlanned: 2200 });
-  const e = pick('e', r => r.status === '会計済み' && day(r) >= '2026-06-01' && day(r) <= '2026-06-03');
+  const e = earliest('e', r => r.status === '会計済み' && day(r) >= '2026-06-01' && day(r) <= '2026-06-03');
   add(e, { start: (e.start || 1000) + 200, dur: 20, kaikeiTotal: 2200, yoyakuTotal: 2200, payPlanned: 2200 });
   const nw = { status: '会計済み', date: '2026-04-15', route: '電話', custKey: 'k:ドウジツシンキ', name: '同日 新規', gender: '女性', first: 'はい', end: null, pay: null, usedGift: null, usedPoint: null, shimei: null };
   out.push(Object.assign({}, nw, blank, { staff: 'momo', start: 1000, dur: 90, menu: 'まつげ', kaikeiTotal: 6600, yoyakuTotal: 6600, payPlanned: 6600 }));
-  out.push(Object.assign({}, nw, blank, { staff: 'aoi', start: 1130, dur: 30, menu: 'まゆげ', kaikeiTotal: 3300, yoyakuTotal: 3300, payPlanned: 3300 }));
+  out.push(Object.assign({}, nw, blank, { staff: 'aoi', start: 1130, dur: 30, menu: 'まゆげ', coupon: '同日初回クーポン', kaikeiTotal: 3300, yoyakuTotal: 3300, payPlanned: 3300 }));
+  out.push(Object.assign({}, nw, blank, { date: '2026-05-20', first: 'いいえ', staff: 'momo', start: 1000, dur: 90, menu: 'まつげ', kaikeiTotal: 6600, yoyakuTotal: 6600, payPlanned: 6600 }));
+  out.push(Object.assign({}, nw, blank, { status: '受付待ち', date: '2026-07-20', first: 'いいえ', staff: 'momo', start: 1000, dur: 90, menu: 'まつげ', kaikeiTotal: null, yoyakuTotal: 6600, payPlanned: 6600 }));
   return out;
 }
 const SD = withSameDay(RAW);
@@ -137,14 +147,14 @@ function run(TAX, DATA, tag) {
       let u = m.get(k);
       if (!u) {
         u = { kind, key: r.key, d: r.d, ym: r.ym, staff: r.staff, staffs: new Set(), kaikei: 0, yoyaku: 0, shohanAmt: 0,
-          hasRetail: false, dur: null, start: null, menus: [], coupons: [] };
+          hasRetail: false, dur: null, start: null, menus: [], coupons: [], parts: [] };
         m.set(k, u);
       }
       u.kaikei += r.kaikei; u.yoyaku += r.yoyaku; u.shohanAmt += r.shohanAmt;
       u.hasRetail = u.hasRetail || r.hasRetail;
       if (r.dur != null) u.dur = (u.dur || 0) + r.dur;
       if (r.start != null && (u.start == null || r.start < u.start)) u.start = r.start;
-      u.staffs.add(r.staff); u.menus.push(r.menu); u.coupons.push(r.coupon);
+      u.staffs.add(r.staff); u.menus.push(r.menu); u.coupons.push(r.coupon); u.parts.push({ start: r.start, i: r.i, coupon: r.coupon });
     });
     return [...m.values()];
   }
@@ -240,6 +250,17 @@ function run(TAX, DATA, tag) {
   recs.forEach(r => { if (HPB(r)) return; if (r.status === 'サロンキャンセル') cc.s++; if (r.status === 'お客様キャンセル') cc.c++; if (r.status === '無断キャンセル') cc.n++; });
   eq(pre + 'cancel.confirmed', S.cancel.confirmed, conf.length);
   eq(pre + 'cancel.totalRate', S.cancel.totalRate, (cc.s + cc.c + cc.n) / conf.length);
+  // 経路別（予約の件数のまま。キャンセル率は HPB も含めて、その経路の予約で数える）
+  {
+    const byRoute = new Map();
+    recs.forEach(r => { if (!byRoute.has(r.route)) byRoute.set(r.route, []); byRoute.get(r.route).push(r); });
+    eq(pre + 'route の経路', E.store.route.map(x => x.name).sort(), [...byRoute.keys()].sort());
+    E.store.route.forEach(x => {
+      const rr = byRoute.get(x.name) || [], cf = rr.filter(r => isVis(r) || isCan(r)).length;
+      eq(pre + 'route ' + x.name + ' [有効な予約の行, 行]', [x.eff, x.total], [rr.filter(isEff).length, rr.length]);
+      eq(pre + 'route ' + x.name + ' cancel', x.cancel, cf ? rr.filter(isCan).length / cf : 0);
+    });
+  }
 
   // monthly
   mAxis.forEach((mo, i) => {
@@ -253,6 +274,11 @@ function run(TAX, DATA, tag) {
     eq(pre + mo + ' spendActual', m.spendActual, v.length ? Math.round(ra / v.length) : null);
     const nc = v.filter(r => gotNext(r)).length;
     eq(pre + mo + ' nextRes', m.nextRes, v.length ? nc / v.length : null);
+    // キャンセル率は予約の件数（HPB を除く）: キャンセル ÷（会計済み＋キャンセル）の行
+    {
+      const mr = recs.filter(r => r.ym === mo && !HPB(r)), cf = mr.filter(r => isVis(r) || isCan(r)).length;
+      eq(pre + mo + ' cancel（予約の件数）', m.cancel, cf ? mr.filter(isCan).length / cf : null);
+    }
     // ordinal mix (by visit order among effective reservations — ordOf)
     const vc = [0, 0, 0, 0, 0], pc = [0, 0, 0, 0, 0];
     v.filter(u => u.d).forEach(u => vc[Math.min(4, ordOf(u))]++);
@@ -353,6 +379,22 @@ function run(TAX, DATA, tag) {
     eq(pre + 'dow' + dw + '.ltv', g.ltv, acq.length ? Math.round(sum(acq, c => c.M) / acq.length) : 0);
   });
 
+  // 初回のクーポン別（trend.coupons）: 初回の来店（お客様×日）のクーポン＝その日の予約を時刻の早い順（同じならデータの順）に
+  // 見て最初の空でないもの。人数・2回目の予約に到達した割合・平均の累計売上。人数の多い順に最大12件
+  {
+    const firstCp = u => { const p = u.parts.slice().sort((a, b) => ((a.start == null ? Infinity : a.start) - (b.start == null ? Infinity : b.start)) || a.i - b.i).find(x => x.coupon && String(x.coupon).trim()); return p ? p.coupon : null; };
+    const g = new Map();
+    visited.forEach(c => { const cp = firstCp(c.v[0]); if (!cp) return; if (!g.has(cp)) g.set(cp, []); g.get(cp).push(c); });
+    const got = E.trend.coupons;
+    eq(pre + 'trend.coupons の件数', got.length, Math.min(12, g.size));
+    got.forEach(x => {
+      const cs = g.get(x.coupon) || [];
+      eq(pre + 'coupon ' + x.coupon + ' [人数, 2回目到達, LTV]', [x.n, x.repeat, x.ltv], [cs.length, cs.length ? cs.filter(c => c.Fres >= 2).length / cs.length : null, cs.length ? Math.round(sum(cs, c => c.M) / cs.length) : null]);
+    });
+    const inList = new Set(got.map(x => x.coupon)), minIn = Math.min(...got.map(x => x.n));
+    eq(pre + 'trend.coupons は人数の多い順の上位', [...g.entries()].filter(([k]) => !inList.has(k)).every(([, cs]) => cs.length <= minIn), true);
+  }
+
   // RFM
   const rS = d => d <= 12 ? 5 : d <= 23 ? 4 : d <= 56 ? 3 : d <= 103 ? 2 : 1;
   const fS = f => Math.min(5, Math.max(1, f));
@@ -403,6 +445,19 @@ function run(TAX, DATA, tag) {
     eq(P + 'fixDenom', st.fixDenom, sf2.length);
     eq(P + 'fixationRate', st.fixationRate, sf2.length ? sf3.length / sf2.length : null);
     eq(P + 'regulars3', st.regulars3, acq.filter(c => c.Fvis >= 2 && c.Fres >= 3).length);   // 2回来店＋3回目のご予約
+    // 月別リピート率・固定化率の母数（初回の来店の月で分けた、このスタッフが初回を担当したお客様。2人で担当したら2人とも）
+    const visKeys = new Set(visited.map(c => c.key));
+    mAxis.forEach((mo, i) => {
+      const co = acq.filter(c => c.v[0].ym === mo), x = st.repeatFixMonthly[i];
+      eq(P + mo + ' repeatFixMonthly [人数, 2回目の予約, 2回来店, 3回目の予約]', [x.cohortN, x.reach2N, x.fix2N, x.fix3N],
+        [co.length, co.filter(c => c.Fres >= 2).length, co.filter(c => c.Fvis >= 2).length, co.filter(c => c.Fvis >= 2 && c.Fres >= 3).length]);
+      // 月次キャンセル率（予約の件数）: キャンセル（HPB を除き、来店のあるお客様）÷（会計済み・キャンセルの行のうち、来店のあるお客様・HPB を除く）
+      const mr = recs.filter(r => r.staff === nm && r.ym === mo);
+      const canc = mr.filter(r => isCan(r) && !HPB(r) && r.key && visKeys.has(r.key)).length;
+      const den = mr.filter(r => (isVis(r) || isCan(r)) && (isVis(r) || visKeys.has(r.key)) && !HPB(r)).length;
+      const m = st.monthly[i];
+      eq(P + mo + ' cancel [件数, 分母, 率]', [m.cancelCnt, m.cancelDen, m.cancel], [canc, den, den ? canc / den : null]);
+    });
     // last-3-month buckets for this staff
     const sv = svis.filter(u => u.staff === nm);
     [['last3', last3], ['prevMonth', [prevYm]], ['currentMonth', [curYm]]].forEach(([k, l]) => {

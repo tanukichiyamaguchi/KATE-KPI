@@ -37,7 +37,9 @@ function rec(o) {
 }
 
 // ============================================================================
-// Fixture A — 店販顧客比率 (M13) は人ベース、attachRate/avgSpend は会計ベース (P1-1)
+// Fixture A — 店販顧客比率 (M13) は人ベース、attachRate/avgSpend は来店ベース (P1-1)
+// （このデータには同じお客様・同じ日の会計が無いので、会計の件数と来店の数は同じ。同じ日の会計を
+//   1回の来店として数えることは Fixture SD で確かめる）
 // ============================================================================
 // C1: 2 visits, one with retail (¥3,000). C2: 1 visit with retail (¥5,000).
 // C3, C4: 1 visit each, no retail. Total 5 rows, 4 unique customers, 2 rows
@@ -61,8 +63,8 @@ h('■ Fixture A: 店販顧客比率（人ベース）');
   check('visitCustomers (人)', rt.visitCustomers, 4);
   check('buyingVisits (件)', rt.buyingVisits, 2);
   check('amount', rt.amount, 8000);
-  // avgSpend divisor is buyingVisits (会計単位), not buyers (人数): 8000/2=4000
-  check('avgSpend (会計単位: 8000/2件)', rt.avgSpend, 4000);
+  // avgSpend divisor is buyingVisits (来店単位), not buyers (人数): 8000/2=4000
+  check('avgSpend (来店単位: 8000/2回)', rt.avgSpend, 4000);
   // revenueRatio = 8000 / (10000+12000+9000+8000+7000=46000)
   check('revenueRatio', rt.revenueRatio, 8000 / 46000);
 }
@@ -205,7 +207,7 @@ h('■ Fixture E: サンプルデータの pooled 平均値を固定（回帰オ
   check('aoi avg.nextRes (pooled 46/80=0.575・単純平均0.773ではない)', aoi.avg.nextRes, 0.575, 1e-9);
   check('aoi avg.nextRes2 (pooled)', aoi.avg.nextRes2, 0.5, 1e-6);
   check('store.retail.customerRatio (人ベース)', R.store.retail.customerRatio, 11 / 359, 1e-6);
-  check('store.retail.attachRate (会計ベース)', R.store.retail.attachRate, 11 / 552, 1e-6);
+  check('store.retail.attachRate (来店ベース・サンプルは同じ日の会計なし)', R.store.retail.attachRate, 11 / 552, 1e-6);
 }
 
 // ============================================================================
@@ -1676,9 +1678,11 @@ h('■ Fixture MM: 次の一手は目安との差が最も大きい指標');
 // スタッフごとの数字では担当したスタッフそれぞれに1回（金額はそれぞれの会計のまま）。初回を2人で担当した
 // 方は2人とも「初回を担当したお客様」。これからの予約も同じお客様・同じ日なら1回。キャンセル・経路・
 // 人気メニューは予約（メニュー）の件数のまま。基準日 7/20（今月＝7月、先月＝6月、直近の確定月＝5・6月）。
-//  N1: 5/10 に A まつげ 6,000（10:00・90分）と B まゆげ 4,000（11:30・30分・店販 1,000・クーポン）→ 1回 10,000。次なし
-//  R1: 5/12 A 5,000（14:00・60分）。6/12 に A まつげ 5,000（15:00・60分）と A まゆげ（次回予約）3,000（13:00・30分）
-//      → 1回 8,000（時刻はその日の最初の 13:00）。7/25 に受付待ち A 5,000 → 来店2回・予約ベース3回
+//  N1: 5/10 に A まつげ 6,000（10:00・90分・店販 500）と B まゆげ 4,000（11:30・30分・店販 1,000・クーポン）
+//      → 1回 10,000・店販 1,500（店販のあった来店は1回。会計の件数で割ると 750 になってしまう）。次なし
+//  R1: 5/12 A 5,000（14:00・60分）。6/12 に A まつげ（次回予約）5,000（15:00・60分）と A まつげ 3,000（13:00・30分）
+//      → 1回 8,000（時刻はその日の最初の 13:00。「次回予約」のメニューはその日の2件目＝代表でない予約にある）。
+//      7/25 に受付待ち A 5,000 → 来店2回・予約ベース3回
 //  F1: 6/01 B 5,000（60分）。7/28 に受付待ち A 4,000 と B 3,000（同じ日）→ これからの予約は1回 7,000 → 予約ベース2回
 //  C1: 7/02 に A 6,000（60分）と B 2,000（20分）→ 今月の1回 8,000（初めて）
 //  X1: 6/20 B 5,000（60分）の会計済みと、同じ日のお客様キャンセル1件 → 来店1回・キャンセル1件（まとめない）
@@ -1694,11 +1698,11 @@ h('■ Fixture SD: 同じ日の会計は1回の来店（お店は1回・スタ�
 {
   const V = (o) => rec(Object.assign({ name: o.custKey, route: '直接来店' }, o));
   const rows = [
-    V({ staff: 'A', custKey: 'N1', date: '2026-05-10', start: 1000, dur: 90, menu: 'まつげ', kaikeiTotal: 6000, yoyakuTotal: 6000 }),
+    V({ staff: 'A', custKey: 'N1', date: '2026-05-10', start: 1000, dur: 90, menu: 'まつげ', kaikeiTotal: 6000, yoyakuTotal: 6000, shohan: 'トリートメント', shohanAmount: 500 }),
     V({ staff: 'B', custKey: 'N1', date: '2026-05-10', start: 1130, dur: 30, menu: 'まゆげ', kaikeiTotal: 4000, yoyakuTotal: 4000, shohan: '美容液', shohanAmount: 1000, coupon: '初回クーポン' }),
     V({ staff: 'A', custKey: 'R1', date: '2026-05-12', start: 1400, dur: 60, menu: 'まつげ', kaikeiTotal: 5000, yoyakuTotal: 5000 }),
-    V({ staff: 'A', custKey: 'R1', date: '2026-06-12', start: 1500, dur: 60, menu: 'まつげ', kaikeiTotal: 5000, yoyakuTotal: 5000 }),
-    V({ staff: 'A', custKey: 'R1', date: '2026-06-12', start: 1300, dur: 30, menu: 'まゆげ（次回予約）', kaikeiTotal: 3000, yoyakuTotal: 3000 }),
+    V({ staff: 'A', custKey: 'R1', date: '2026-06-12', start: 1500, dur: 60, menu: 'まつげ（次回予約）', kaikeiTotal: 5000, yoyakuTotal: 5000 }),
+    V({ staff: 'A', custKey: 'R1', date: '2026-06-12', start: 1300, dur: 30, menu: 'まつげ', kaikeiTotal: 3000, yoyakuTotal: 3000 }),
     V({ status: '受付待ち', staff: 'A', custKey: 'R1', date: '2026-07-25', start: 1000, yoyakuTotal: 5000 }),
     V({ staff: 'B', custKey: 'F1', date: '2026-06-01', start: 1000, dur: 60, kaikeiTotal: 5000, yoyakuTotal: 5000 }),
     V({ status: '受付待ち', staff: 'A', custKey: 'F1', date: '2026-07-28', start: 1000, yoyakuTotal: 4000 }),
@@ -1714,6 +1718,7 @@ h('■ Fixture SD: 同じ日の会計は1回の来店（お店は1回・スタ�
   ];
   const R = engine.compute(rows, { asOf: '2026-07-20' });
   const S = R.store, T = R.trend;
+  const st0 = function (n) { return R.staff.find(function (s) { return s.name === n; }); };
   const same = (label, got, want) => check(label + ' ' + JSON.stringify(got), JSON.stringify(got) === JSON.stringify(want) ? 1 : 0, 1);
   same('月の並び', R.meta.months, ['2026-05', '2026-06', '2026-07']);
   // お店全体
@@ -1747,18 +1752,20 @@ h('■ Fixture SD: 同じ日の会計は1回の来店（お店は1回・スタ�
   same('新規/再来（7月）', [S.newMix[2].new, S.newMix[2].v2], [1, 0]);
   same('7月の内訳: 見込み（F1 の2回目・R1 の3回目）', [S.composition[2].expNew, S.composition[2].expV2, S.composition[2].expV3, S.composition[2].expV4], [0, 1, 1, 0]);
   // 店販・クーポン・次回予約メニュー（来店のうちの割合。どれかの予約で当てはまれば数える）
-  check('店販のあった来店（N1 の 5/10）', S.retail.buyingVisits, 1);
-  check('店販付帯率 1/7', S.retail.attachRate, 1 / 7);
-  check('店販単価（店販のあった来店1回あたり）', S.retail.avgSpend, 1000);
+  check('店販のあった来店（N1 の 5/10 の1回。会計は2件）', S.retail.buyingVisits, 1);
+  check('店販付帯率 1/7（会計の件数なら 2/11）', S.retail.attachRate, 1 / 7);
+  check('店販金額 500＋1,000', S.retail.amount, 1500);
+  check('店販単価 1,500÷1回（会計の件数で割ると 750）', S.retail.avgSpend, 1500);
+  same('スタッフの店販（A は 500円の1回・B は 1,000円の1回）', [st0('A').retail.buyingVisits, st0('A').retail.amount, st0('B').retail.buyingVisits, st0('B').retail.amount], [1, 500, 1, 1000]);
   check('クーポンを使った来店 1/7', T.couponRatio, 1 / 7);
-  check('次回予約メニューのあった来店 1/7', T.nextResMenuRatio, 1 / 7);
-  same('人気メニュー（メニューの件数のまま）', [T.menuTop[0].menu, T.menuTop[0].n, T.menuTop[0].amount], ['まつげ', 3, 16000]);
+  check('次回予約メニューのあった来店 1/7（代表でない予約のメニューでも数える）', T.nextResMenuRatio, 1 / 7);
+  same('人気メニュー（メニューの件数のまま）', [T.menuTop[0].menu, T.menuTop[0].n, T.menuTop[0].amount], ['まつげ', 3, 14000]);
   // 時間帯: R1 の 6/12（金）は、その日の最初の 13:00 に1回（15:00 には数えない）
   const fri = [1, 2, 3, 4, 5, 6, 0].indexOf(new Date(2026, 5, 12).getDay()), H = function (h) { return h - 9; };
   same('時間帯: 6/12 の来店は13時に1回・15時は0', [T.hourDow[fri][H(13)], T.hourDow[fri][H(15)]], [1, 0]);
   check('時間帯の合計＝来店数', T.hourDow.reduce(function (s, row) { return s + row.reduce(function (a, b) { return a + b; }, 0); }, 0), 7);
   const d0510 = S.dailyAll.find(function (d) { return d.ymd === 20260510; }), d0728 = S.dailyAll.find(function (d) { return d.ymd === 20260728; });
-  same('5/10 の日別（客数1・売上10,000・店販1,000）', [d0510.count, d0510.rev, d0510.retail], [1, 10000, 1000]);
+  same('5/10 の日別（客数1・売上10,000・店販1,500）', [d0510.count, d0510.rev, d0510.retail], [1, 10000, 1500]);
   same('7/28 の日別（予約1件・7,000）', [d0728.resCount, d0728.resAmount], [1, 7000]);
   // 予約の件数のまま（まとめない）
   check('読み込んだ行の件数', R.meta.totalRows, 17);
@@ -1795,6 +1802,70 @@ h('■ Fixture SD: 同じ日の会計は1回の来店（お店は1回・スタ�
   // RFM の F（実来店回数）
   const F = {}; R.rfm.customers.forEach(function (c) { F[c.name] = c.F; });
   same('RFM の F（N1・R1・F1・C1・X1・M1）', [F.N1, F.R1, F.F1, F.C1, F.X1, F.M1], [1, 2, 1, 1, 1, 1]);
+}
+
+// ============================================================================
+// Fixture SD2 — 2人で初回を担当したお客様のその後と、予約の件数のまま数える指標
+// ============================================================================
+// Fixture SD を補う（2人で初回を担当した方が常連になる場合、キャンセル率・経路別が予約の件数のままであること、
+// 初回のクーポンがその日の2件目の予約のものでも数えること）。基準日 7/20、経路はすべて「電話」（HPB ではない）。
+//  W1: 5/05 に A 5,000（10:00・クーポンなし）と B 3,000（11:00・クーポン「CP-W」）→ 初回は A・B の2人で担当、
+//      初回のクーポンは CP-W（代表の A の予約ではなく、その日の2件目の予約のもの）。
+//      6/15 に A 5,000（10:00）と A 2,000（14:00）→ 2回目の来店 7,000。7/26 に受付待ち A 5,000 → 予約ベース3回。
+//      6/20 に B のサロンキャンセル2件、6/25 に A のお客様キャンセル1件（どれも予約の件数のまま）。
+//  V2: 6/10 に A 4,000 と B 2,000 → 初回を2人で担当（その後なし）。
+// 手計算:
+//  来店 3回（W1 5/05・W1 6/15・V2 6/10）、これからの予約 1回、お客様 2人。W1 は来店2回・予約ベース3回、V2 は1回。
+//  育てた常連（2回来店して3回目の予約）＝W1 → A・B の両方に1人（初回が A だけなら B は0人）。
+//  初回を担当したお客様 A・B とも W1・V2 の2人。月別リピート率・固定化率（初回の月で分ける）は、
+//  5月が W1 の [人数1, 2回目の予約1, 2回来店1, 3回目の予約1]、6月が V2 の [1, 0, 0, 0]（A・B とも同じ）。
+//  キャンセル率（予約の件数）: お店全体＝キャンセル3 ÷（会計済みの行6＋キャンセル3）＝3/9。
+//   6月＝3 ÷（会計済みの行 W1 6/15×2・V2×2 の4＋キャンセル3）＝3/7（来店の数で数えると 3/5）。
+//   A の6月＝1 ÷（W1 6/15 の2行＋お客様キャンセル1＋V2 の1行）＝1/4（来店の数なら 1/3）。B の6月＝2 ÷（キャンセル2＋V2 の1行）＝2/3。
+//   経路「電話」: 有効な予約の行7（会計済み6＋受付待ち1。来店の数なら4）、キャンセル率 3/9、行は10。
+h('■ Fixture SD2: 2人で初回を担当した方のその後・予約の件数のまま数える指標・初回のクーポン');
+{
+  const V = (o) => rec(Object.assign({ name: o.custKey, route: '電話' }, o));
+  const rows = [
+    V({ staff: 'A', custKey: 'W1', date: '2026-05-05', start: 1000, dur: 60, kaikeiTotal: 5000, yoyakuTotal: 5000 }),
+    V({ staff: 'B', custKey: 'W1', date: '2026-05-05', start: 1100, dur: 30, kaikeiTotal: 3000, yoyakuTotal: 3000, coupon: 'CP-W' }),
+    V({ staff: 'A', custKey: 'W1', date: '2026-06-15', start: 1000, dur: 60, kaikeiTotal: 5000, yoyakuTotal: 5000 }),
+    V({ staff: 'A', custKey: 'W1', date: '2026-06-15', start: 1400, dur: 20, kaikeiTotal: 2000, yoyakuTotal: 2000 }),
+    V({ status: '受付待ち', staff: 'A', custKey: 'W1', date: '2026-07-26', start: 1000, yoyakuTotal: 5000 }),
+    V({ status: 'サロンキャンセル', staff: 'B', custKey: 'W1', date: '2026-06-20', start: 1000, yoyakuTotal: 5000 }),
+    V({ status: 'サロンキャンセル', staff: 'B', custKey: 'W1', date: '2026-06-20', start: 1100, yoyakuTotal: 3000 }),
+    V({ status: 'お客様キャンセル', staff: 'A', custKey: 'W1', date: '2026-06-25', start: 1000, yoyakuTotal: 5000 }),
+    V({ staff: 'A', custKey: 'V2', date: '2026-06-10', start: 1000, dur: 60, kaikeiTotal: 4000, yoyakuTotal: 4000 }),
+    V({ staff: 'B', custKey: 'V2', date: '2026-06-10', start: 1100, dur: 20, kaikeiTotal: 2000, yoyakuTotal: 2000 })
+  ];
+  const R = engine.compute(rows, { asOf: '2026-07-20' });
+  const S = R.store;
+  const same = (label, got, want) => check(label + ' ' + JSON.stringify(got), JSON.stringify(got) === JSON.stringify(want) ? 1 : 0, 1);
+  const st = {}; R.staff.forEach(function (s) { st[s.name] = s; });
+  same('月の並び', R.meta.months, ['2026-05', '2026-06', '2026-07']);
+  same('来店・これからの予約・お客様', [S.actualVisits, S.expectedFuture, S.customers], [3, 1, 2]);
+  same('リピート率（W1）・固定化（W1）', [S.repeatRate, S.repeatNumer, S.fixDenom, S.fixNumer], [50, 1, 1, 1]);
+  same('育てた常連 A・B（W1 の初回は2人で担当）', [st.A.regulars3, st.B.regulars3], [1, 1]);
+  same('初回を担当したお客様 A・B', [st.A.acquired, st.B.acquired], [2, 2]);
+  same('直近の初回担当とリピート A・B', [st.A.reachDen, st.A.reach2Num, st.B.reachDen, st.B.reach2Num], [2, 1, 2, 1]);
+  const fm = function (s, i) { const x = st[s].repeatFixMonthly[i]; return [x.cohortN, x.reach2N, x.fix2N, x.fix3N]; };
+  same('月別リピート・固定化 B 5月（W1）', fm('B', 0), [1, 1, 1, 1]);
+  same('月別リピート・固定化 B 6月（V2）', fm('B', 1), [1, 0, 0, 0]);
+  same('月別リピート・固定化 A 5月・6月', [fm('A', 0), fm('A', 1)], [[1, 1, 1, 1], [1, 0, 0, 0]]);
+  same('B の5月・6月の新規', [st.B.monthly[0].new, st.B.monthly[1].new], [1, 1]);
+  same('初回のクーポン（その日の2件目の予約の CP-W）', R.trend.coupons.map(function (c) { return [c.coupon, c.n, c.repeat, c.ltv]; }), [['CP-W', 1, 1, 15000]]);
+  // 予約の件数のまま数える指標
+  same('キャンセル（お店全体）: 分母・サロン・お客様', [S.cancel.confirmed, S.cancel.salonCount, S.cancel.customerCount], [9, 2, 1]);
+  check('キャンセル率（お店全体）3/9', S.cancel.totalRate, 3 / 9);
+  check('6月のキャンセル率（お店）3/7（来店の数なら 3/5）', S.monthly[1].cancel, 3 / 7);
+  same('A の6月: キャンセル1件・分母4（来店の数なら3）', [st.A.monthly[1].cancelCnt, st.A.monthly[1].cancelDen], [1, 4]);
+  check('A の6月のキャンセル率 1/4', st.A.monthly[1].cancel, 1 / 4);
+  same('B の6月: キャンセル2件・分母3', [st.B.monthly[1].cancelCnt, st.B.monthly[1].cancelDen], [2, 3]);
+  check('B の6月のキャンセル率 2/3', st.B.monthly[1].cancel, 2 / 3);
+  same('経路「電話」: 有効な予約の行・行の数（来店の数なら 4）', [S.route.length, S.route[0].name, S.route[0].eff, S.route[0].total], [1, '電話', 7, 10]);
+  check('経路「電話」のキャンセル率 3/9', S.route[0].cancel, 3 / 9);
+  // 同じ日の来店（スタッフごと）: A の6月は W1 の6/15（2行で1回 7,000）と V2（4,000）
+  same('A の6月の来店・実績', [st.A.monthly[1].actual, st.A.monthly[1].revActual], [2, 11000]);
 }
 
 console.log(`\n\x1b[1mSUMMARY\x1b[0m  \x1b[32m${pass} pass\x1b[0m · \x1b[31m${fail} fail\x1b[0m`);

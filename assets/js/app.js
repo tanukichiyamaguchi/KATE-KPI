@@ -665,7 +665,7 @@
     var storeCol = secH('お店の今月', esc(mdJa(m.ym, 1) + '〜' + mdJa(m.ym, m.day))) +
       '<div class="stack">' +
       monthCard(m, { id: 'hStore', who: 'store', title: 'お店の売上（実績）', icon: 'store', color: 'var(--cat-store)', kpi: 'home-store-revenue',
-        helpText: '今月1日〜集計基準日までの会計済み売上（実績）。「先月の同じ時期」は先月の1日〜同じ日までの実績です（曜日の並びは月で違うため目安です）。「予約込み」は実績に、今月これから来店予定の受付待ちの予約金額を足したもの。目標はスプレッドシートの「目標」タブから読み込みます。' }) +
+        helpText: '今月1日〜集計基準日までの会計済み売上（実績）。「先月の同じ時期」は先月の1日〜同じ日までの実績です（曜日の並びは月で違うため目安です）。「予約込み」は実績に、今月これから来店予定の受付待ちの予約金額を足したもの。「残りの予約」の件数は、同じお客様の同じ日の予約を1件と数えます。目標はスプレッドシートの「目標」タブから読み込みます。' }) +
       monthTiles(m, 'home-store') + '</div>';
 
     var meCol = null;
@@ -677,7 +677,7 @@
       meCol = secH('あなた（' + esc(me) + '）の今月', esc(mdJa(m.ym, 1) + '〜' + mdJa(m.ym, m.day))) +
         '<div class="stack">' +
         monthCard(sm, { id: 'hMe', who: me, title: esc(me) + ' の売上（実績）', icon: 'person', color: staffVar(me), share: share, kpi: 'home-me-revenue',
-          helpText: 'あなたが担当した今月1日〜集計基準日までの会計済み売上（実績）。比べ方はお店のカードと同じです。「担当」はお店の今月の売上（実績）に占める割合。目標はスプレッドシートの「目標」タブのあなたの列から読み込みます。' }) +
+          helpText: 'あなたが担当した今月1日〜集計基準日までの会計済み売上（実績）。比べ方はお店のカードと同じです。「担当」はお店の今月の売上（実績）に占める割合。来店・残りの予約の件数は、同じお客様の同じ日を1件と数えます（2人で担当した日は2人それぞれに1件）。目標はスプレッドシートの「目標」タブのあなたの列から読み込みます。' }) +
         monthTiles(sm, 'home-me') +
         '<div class="hc" style="--hc-color:var(--cat-repeat)' + inkStyle('var(--cat-repeat)') + '"><div class="hc-h"><span class="hc-ico">' + svgIco('bulb') + '</span><span class="hc-t">あなたのポイント</span></div>' +
         bestHighlight(st) +
@@ -814,23 +814,23 @@
       html += card({
         col: 'col-6', title: '予約数（何回目か）', icon: 'reservations', color: 'var(--cat-visits)', tag: '件',
         sub: (lastConf ? monthJa(lastConf.m) + 'の再来比率 ' + pct(lastConf.repeat / (lastConf.new + lastConf.repeat) * 100, 0) + '（確定した月）。' : '') + '実績＋予約' +
-          help('月ごとの来店・予約を、そのお客様にとって何回目か（新規／2回目／3回目／4回目以上）で積み上げ。会計済みの実績と受付待ちの予約を合わせた予約ベース。スタッフ別の棒を足し合わせた合計と一致します。再来比率は、集計途中の今月ではなく直近の確定した月の実績で出しています。'),
+          help('月ごとの来店・予約を、そのお客様にとって何回目か（新規／2回目／3回目／4回目以上）で積み上げ。会計済みの実績と受付待ちの予約を合わせた予約ベース。同じお客様の同じ日の来店・予約は1件です。2人で担当した日は、スタッフ別の棒ではそれぞれに1件と数えるため、スタッフ別の棒を足すとこの棒より多くなることがあります。再来比率は、集計途中の今月ではなく直近の確定した月の実績で出しています。'),
         body: chartBox('cNewMix', 240)
       });
       html += card({
         col: 'col-12', title: '客単価の推移' , icon: 'tag', color: 'var(--cat-spend)', tag: moneyTag,
-        sub: '予約ベース（実績＋予約）と実績のみの2本' + help('予約ベース客単価＝（会計済み売上＋受付待ちの予約金額）÷（来店＋受付待ちの件数）。実績客単価＝会計済み売上 ÷ 来店件数。来店・予約の無い月は線を引きません。'),
+        sub: '予約ベース（実績＋予約）と実績のみの2本' + help('予約ベース客単価＝（会計済み売上＋受付待ちの予約金額）÷（来店＋受付待ちの件数）。実績客単価＝会計済み売上 ÷ 来店件数。件数は、同じお客様の同じ日の会計・予約を1件と数えます。来店・予約の無い月は線を引きません。'),
         body: chartBox('cSpendTrend', 230)
       });
       var rt = s.retail;
       html += card({
         col: 'col-6', title: '店販（物販）' , icon: 'retail', color: 'var(--cat-retail)',
-        sub: (rt.hasAmount ? '会計時店販金額から算出' : '商品名から購入率のみ算出') + help('店販売上比率＝売上に占める店販金額の割合。店販顧客比率＝来店されたお客様のうち店販を購入した人の割合（人ベース）。店販単価＝店販金額 ÷ 店販のあった会計数。'),
+        sub: (rt.hasAmount ? '会計時店販金額から算出' : '商品名から購入率のみ算出') + help('店販売上比率＝売上に占める店販金額の割合。店販顧客比率＝来店されたお客様のうち店販を購入した人の割合（人ベース）。店販単価＝店販金額 ÷ 店販のあった来店数（同じお客様の同じ日の会計は1回の来店）。'),
         body: '<div class="tiles">' +
           (rt.hasAmount ? tile({ icon: 'retail', color: 'var(--cat-retail)', label: '店販売上比率', kpi: 'retail-revenue-ratio', value: rt.revenueRatio != null ? pct(rt.revenueRatio * 100, 1) : '—' }) : '') +
           tile({ icon: 'person', color: 'var(--cat-retail)', label: '店販顧客比率', kpi: 'retail-customer-ratio', value: pct(rt.customerRatio * 100, 1), sub: F.int(rt.buyers) + '人 ÷ ' + F.int(rt.visitCustomers) + '人' }) +
           (rt.hasAmount ? tile({ icon: 'yen', color: 'var(--cat-retail)', label: '店販金額', kpi: 'retail-amount', value: yenHtml(rt.amount), sub: '全期間' }) +
-            tile({ icon: 'tag', color: 'var(--cat-retail)', label: '店販単価', kpi: 'retail-avg-spend', value: yenHtml(rt.avgSpend), sub: F.int(rt.buyingVisits) + '件の会計' }) : '') +
+            tile({ icon: 'tag', color: 'var(--cat-retail)', label: '店販単価', kpi: 'retail-avg-spend', value: yenHtml(rt.avgSpend), sub: F.int(rt.buyingVisits) + '回の来店' }) : '') +
           '</div>' +
           (rt.hasAmount ? '' : '<div class="note-inline" style="margin-top:12px">金額・売上比率・単価は、スプレッドシートに <b>「会計時店販金額」</b> 列を追加すると自動表示されます。</div>')
       });
@@ -1078,7 +1078,7 @@
       (A.meta.completedOnly ? ' ・ 成熟母数 ' + st.matureAcquired + '人' : '') + '</span></div></div></div></div>';
     html += '<div class="col-12">' + secH('今月', esc(mdJa(m.ym, 1) + '〜' + mdJa(m.ym, m.day))) + '<div class="home-cols"><div class="stack">' +
       monthCard(m, { id: 'sMe', who: name, title: esc(name) + ' の売上（実績）', icon: 'person', color: staffVar(name), share: share, kpi: 'staff-' + name + '-month',
-        helpText: 'このスタッフが担当した今月1日〜集計基準日までの会計済み売上（実績）。「先月の同じ時期」は先月の1日〜同じ日まで。「予約込み」は今月これから来店予定の受付待ちの予約金額を足したもの。' }) +
+        helpText: 'このスタッフが担当した今月1日〜集計基準日までの会計済み売上（実績）。「先月の同じ時期」は先月の1日〜同じ日まで。「予約込み」は今月これから来店予定の受付待ちの予約金額を足したもの。来店・残りの予約の件数は、同じお客様の同じ日を1件と数えます（2人で担当した日は2人それぞれに1件）。' }) +
       '</div><div class="stack">' + monthTiles(m, 'staff-' + name) +
       '<div class="next-hint" data-kpi="staff-' + esc(name) + '-next-hint">' + growthText(st) + '</div>' + bestHighlight(st) + '</div></div></div>';
     html += card({
@@ -1615,7 +1615,7 @@
       var t = sumDays(annDays, annualFrom, annualTo);
       return heroMetric(F.int(t.rev), null, '会計済み売上（実績）', true, 'annual-revenue') +
         (t.resAmount > 0
-          ? '<div class="note-inline" style="margin-top:8px">＋ 受付待ちの見込み ' + yen(t.resAmount) + '（' + t.resCount + '件）　→　合計見込み <b>' + yen(t.rev + t.resAmount) + '</b></div>'
+          ? '<div class="note-inline" style="margin-top:8px">＋ 受付待ちの見込み ' + yen(t.resAmount) + '（来店予定 ' + t.resCount + '件）　→　合計見込み <b>' + yen(t.rev + t.resAmount) + '</b></div>'
           : '') +
         '<div class="mini-stats" style="margin-top:14px">' +
         miniStat(yen(t.rev - t.retail), '施術売上') +
@@ -1646,8 +1646,8 @@
         '</div>'
     });
     html += card({
-      col: 'col-12', title: '予約状況（日別）' + taxTagD + help('集計基準日までの過去30日は「会計済みの売上（実績）と客数」、基準日の翌日からの30日は「受付待ちの予約金額（見込み）と予約件数」を、地続きの1つのカレンダーで表示。店販売上がある日は売上の下に（ ）で店販売上金額を併記。未来の日は枠線で区別しています。土曜は青、日曜は赤、最新日（基準日）はアクセント枠。' + (state.taxExcluded ? '金額は税抜。' : '金額は税込。')),
-      sub: '過去30日の実績（人）＋ 今後1ヶ月の予約（件）　※（ ）内は店販売上',
+      col: 'col-12', title: '予約状況（日別）' + taxTagD + help('集計基準日までの過去30日は「会計済みの売上（実績）と客数」、基準日の翌日からの30日は「受付待ちの予約金額（見込み）と来店予定の件数（同じお客様の同じ日の予約は1件）」を、地続きの1つのカレンダーで表示。店販売上がある日は売上の下に（ ）で店販売上金額を併記。未来の日は枠線で区別しています。土曜は青、日曜は赤、最新日（基準日）はアクセント枠。' + (state.taxExcluded ? '金額は税抜。' : '金額は税込。')),
+      sub: '過去30日の実績（人）＋ 今後1ヶ月の来店予定（件）　※（ ）内は店販売上',
       body: dailyRevGrid(A.store.dailyRevenue.concat(A.store.upcomingReservations))
     });
     // Google Sheets link — one row per slot
@@ -1874,8 +1874,8 @@
       col: 'col-12', title: '指標の計算ロジック', sub: '元のKPIワークブックの定義に準拠',
       body: '<ul class="how">' +
         '<li><b>予約ベース売上</b> ＝ 会計済みの<code>会計時合計金額</code>（実績）＋ 基準日より後の受付待ちの<code>予約時合計金額</code>（見込み）。</li>' +
-        '<li><b>有効予約</b> ＝ 会計済み ＋ これからの受付待ち予約。基準日以前の未処理（滞留）は除外。</li>' +
-        '<li><b>来店の数え方</b>：来店は「お客様×日」で数えます。同じお客様の同じ日の会計（まつげとまゆげを別々に予約した場合など）は1回の来店で、金額は合算。これからの予約も同じ日なら1回。スタッフごとの数字では、担当したスタッフそれぞれに1回（売上はそれぞれの会計の金額のまま）で、初回を2人で担当したお客様は2人とも「初回担当」。そのためスタッフの来店数・新規を足すと、お店全体より多くなることがあります（売上の合計は一致）。キャンセル率は予約の件数で数えます。</li>' +
+        '<li><b>有効予約</b> ＝ 会計済み ＋ これからの受付待ち予約。基準日以前の未処理（滞留）は除外。どちらも次の「来店の数え方」で数えます。</li>' +
+        '<li><b>来店の数え方</b>：来店は「お客様×日」で数えます。同じお客様の同じ日の会計（まつげとまゆげを別々に予約した場合など）は1回の来店で、金額は合算。これからの予約も同じ日なら1回。スタッフごとの数字では、担当したスタッフそれぞれに1回（売上はそれぞれの会計の金額のまま）で、初回を2人で担当したお客様は2人とも「初回担当」。そのためスタッフの来店数・新規を足すと、お店全体より多くなることがあります（売上の合計は一致）。</li>' +
         '<li><b>顧客の識別</b>：<code>フリガナ</code>で名寄せ。リピート／RFMの母数は来店実績のある顧客。</li>' +
         '<li><b>リピート率・ファネル</b>：来店顧客のうち2回目以降の予約（会計済み＋今後の予約）を確保した割合。予約ベースの判定のため、キャンセルのみで次の予約が入っていない場合は「未到達」、キャンセル後に別の予約を取っていれば「到達」として数える（経過日数による母数除外は行わない）。<b>RFMのF</b>は実来店回数。</li>' +
         '<li><b>固定化率</b>：実際に2回来店した顧客のうち、3回目の予約に到達した割合（受付待ちを含み、キャンセルは数えず取り直せば数える）。リピート率は予約ベース（2回目の予約に到達した割合）で、分母の基準が異なる。</li>' +
