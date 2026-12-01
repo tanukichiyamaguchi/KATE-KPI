@@ -59,7 +59,10 @@
   var NUMERIC = { start: 1, end: 1, dur: 1, yoyakuTotal: 1, payPlanned: 1, kaikeiTotal: 1, usedGift: 1, usedPoint: 1, shohanAmount: 1 };
 
   function clean(s) { return String(s == null ? '' : s).replace(/^﻿/, '').trim(); }
-  function normName(s) { return clean(s).replace(/[\s　]/g, ''); }
+  // 名寄せのキー。NFKC で半角カナ（ﾔﾏﾀﾞ）→全角（ヤマダ）、全角英数→半角にそろえてから
+  // 空白を除く。予約データと会計明細でカナの幅が違うと、同じお客様が別人として
+  // 数えられ、リピート・RFM・2データの結合がずれるため。
+  function normName(s) { return clean(s).normalize('NFKC').replace(/[\s　]/g, ''); }
 
   function isoIf(y, mo, day) {   // return ISO only for a real in-range calendar date
     if (y < 1900 || y > 2200 || mo < 1 || mo > 12 || day < 1 || day > 31) return null;
@@ -245,6 +248,9 @@
         // give HHMM (1736), matching 予約データ's 開始時間 convention so engine.js
         // can extract the hour the same way (Math.floor(start/100)) for either source.
         start: (function () { var t = toNum(cell(lines[0], '会計時間')); return t ? Math.floor(t / 100) : null; })(),
+        // この start は会計時刻（予約の開始時間ではない）。時間帯ヒートマップの「会計時刻ベース」の表記に使う。
+        // 予約データと結合した行は予約データの行の写しなので、予約データの開始時間のまま（mergeSources）。
+        startSrc: 'checkout',
         end: null, dur: null, usedGift: null, usedPoint: null,
         _time: toNum(cell(lines[0], '会計時間'))   // checkout time-of-day; merge-pairing only, not read by the engine
       };
@@ -434,7 +440,9 @@
     return wb.SheetNames[0];
   }
 
-  var api = { parseFile: parseFile, parseCSV: parseCSV, fromAOA: fromAOA, fromKaikei: fromKaikei, mergeSources: mergeSources, decodeBuffer: decodeBuffer, HEADER_MAP: HEADER_MAP };
+  // isYoyakuHeader / isKaikeiHeader は targets.js が「目標」タブの代わりに1枚目（予約データ・
+  // 会計明細）が返ってきたかの判定に使う（見出しの判定をここ1か所にそろえるため）。
+  var api = { parseFile: parseFile, parseCSV: parseCSV, fromAOA: fromAOA, fromKaikei: fromKaikei, mergeSources: mergeSources, decodeBuffer: decodeBuffer, HEADER_MAP: HEADER_MAP, isYoyakuHeader: isYoyakuHeader, isKaikeiHeader: isKaikeiHeader };
   global.KATE = global.KATE || {};
   global.KATE.ingest = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
