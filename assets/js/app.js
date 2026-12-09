@@ -70,7 +70,7 @@
     return (sameDay ? '' : (dt.getMonth() + 1) + '/' + dt.getDate() + ' ') + z(dt.getHours()) + ':' + z(dt.getMinutes());
   }
   // 各ビューのリード文末尾に付ける、データの鮮度表示。優先順:
-  //  1. シート側の「データ更新日時」＝同期（DailyCSVSync等）が完了した正確な時刻
+  //  1. シート側の「データ更新日時」＝同期（HPB-Blog の GitHub Actions「Daily CSV Sync」）が完了した正確な時刻
   //     （tools/sheet-update-stamp.gs をシートに設定すると書き込まれる）
   //  2. 無ければ、この画面がデータを読み込んだ時刻（最終読込）
   //  3. サンプル表示中は集計基準日
@@ -1834,7 +1834,7 @@
     // シート別の更新時刻（2ソース統合時のみ内訳を表示）と、同期停止の検知。
     // 表示中の「データ更新」は古い方のシートの時刻なので、どちらのシートが
     // 止まっているかをここで特定できるようにする。26時間＝毎晩の同期
-    // （DailyCSVSync）が1回飛んだことを検知できる最小のしきい値。
+    // （HPB-Blog の「Daily CSV Sync」）が1回飛んだことを検知できる最小のしきい値。
     var srcRows = '', staleWarns = '';
     var bothLinked = state.sources.yoyaku && state.sources.kaikei;
     ['yoyaku', 'kaikei'].forEach(function (slot2) {
@@ -1848,7 +1848,7 @@
         var ageH = Math.floor((Date.now() - Number(s2.updatedAt)) / 3600000);
         staleWarns += '<div class="status-line" style="margin-top:12px;color:var(--status-warning)"><i style="background:var(--status-warning)"></i>' +
           '<b>' + slotJa[slot2] + '</b>のシートが' + (ageH >= 48 ? Math.floor(ageH / 24) + '日' : ageH + '時間') + '更新されていません（最終更新 ' + esc(ymdhmJa(s2.updatedAt)) + '）。' +
-          'シート側の同期（DailyCSVSync）が失敗していないか、スプレッドシートの「拡張機能 → Apps Script → 実行数」でエラーをご確認ください。</div>';
+          'シート側の同期（GitHub の HPB-Blog →「Actions」→「Daily CSV Sync」）が失敗していないかご確認ください。</div>';
       }
     });
     html += card({
@@ -2639,9 +2639,9 @@
           '「データ」タブで<b>通常の編集URL</b>（<code>/spreadsheets/d/…/edit</code>）に貼り替えてください。' +
           '編集URLなら常に最新を読む経路が使えます。</div>'
         : '<div class="note-inline">ダッシュボードは取得できた内容をそのまま表示しています。' +
-          '止まっているのは<b>スプレッドシート側の同期</b>です。スプレッドシートの' +
-          '<code>拡張機能 → Apps Script → 実行数</code>で、同期のエラーと実行時刻をご確認ください。' +
-          '同期の実行時刻を毎日23時台に設定し直すスクリプトを <code>tools/sync-at-2300.gs</code> に用意しています。</div>') +
+          '止まっているのは<b>スプレッドシート側の同期</b>です。同期は GitHub の <code>HPB-Blog</code> →「Actions」→' +
+          '「Daily CSV Sync」で動いています。失敗が続いていないかご確認ください' +
+          '（SALON BOARD のパスワードを変えたときは、GitHub に登録してあるパスワードの書き換えも必要です）。</div>') +
       '</div></div></div>';
   }
   // 内容が変わらないときは書き換えない（書き換えると、バナーのボタン（「合言葉を入力する」など）に
@@ -2774,7 +2774,7 @@
   // ====================== 夜間の自動再読み込み ==============================
   // スプレッドシート連携中は、終日30分おき
   // （終日30分おき・端末の現地時刻）に自動でシートを
-  // 再読み込みする。シート側の夜間同期（DailyCSVSync）がこの時間帯のどこで
+  // 再読み込みする。シート側の夜間同期（HPB-Blog の Daily CSV Sync。毎晩23時に起動）がどこで
   // 完了しても、30分以内にダッシュボードへ反映される。開いた瞬間に最新を
   // 取得する従来動作はそのままなので、閉じていた端末は次に開いたときに
   // 最新が入る。30分おきに読むため、1回の失敗（WiFi瞬断など）も次の回が拾う。
